@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Coral Bricks",
+    "description": "Unofficial CoralBricks provider: API and Subscription billing modes, complete live model catalog, prepaid balance and a settings page for the OpenAI-compatible Coral inference API.",
+    "detail": "docs/DETAIL.md"
+  }
+}

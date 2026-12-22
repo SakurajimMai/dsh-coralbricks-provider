@@ -1,0 +1,13 @@
+# dsh-coralbricks-provider bundle layer.
+# One plugin row: registers the `coralbricks` provider route and its
+# Models-page card. All fields are optional — schema defaults apply.
+#
+# `name` must be the FULL package specifier as installed in the profile's
+# node_modules: the loader imports it as a module and pnpm links packages by
+# their true name, so a bare `dsh-coralbricks-provider` here can fail to
+# resolve. Quote the value when the package name is scoped.
+- insert:
+    - id: llm-coralbricks
+      name: "dsh-coralbricks-provider"
+      config:
+        apiKeyEnv: CORAL_API_KEY

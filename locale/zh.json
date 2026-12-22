@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Coral Bricks",
+    "description": "非官方 CoralBricks 模型提供方：支持 API 与订阅两种计费模式、完整的实时模型目录、预付余额，以及适配 Coral OpenAI 兼容推理接口的设置页。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

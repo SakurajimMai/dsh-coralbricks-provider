@@ -1,0 +1,7 @@
+node_modules/
+.npm-cache/
+lib/
+*.tgz
+.DS_Store
+.local/
+__pycache__/

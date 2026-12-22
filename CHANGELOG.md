@@ -1,0 +1,36 @@
+# Changelog
+
+## 0.3.2
+
+- Removed the hardcoded model snapshot (`MODEL_SNAPSHOT`), static price tables and hardcoded subscription figures/model lists; the catalog, capabilities and pricing now come exclusively from the live `GET /v1/models` endpoint and its per-scope cache.
+- Fixed catalog disk-cache deserialization (`scope` field), numeric zero pricing parsing, and emitted `llm/models-updated` when a live refresh changes the catalog.
+- Hardened SSE tool-call assembly and validation (interleaved calls, invalid/missing arguments, non-empty length truncation vs premature EOF) and classified HTTP `402` as `QUOTA`.
+- Fixed settings UI edge cases: "Show all" preserves custom names and context overrides while clearing stale `visibleModels` allowlists; clearing/changing the API key resets stale balance/probe state and refreshes the catalog; `apiBase` validation matches the Host parser; switching to unsaved API mode no longer queries `/v1/quota` before save; Models-page card refreshes credentials on open and disposes injected CSS on unload.
+- Updated repository metadata and documentation to `https://github.com/SakurajimMai/dsh-coralbricks-provider` and removed hardcoded local paths.
+
+## 0.3.1
+
+- Removed the usage analytics page, the `coralbricks/analytics` Remote endpoint, the `/coralbricks usage` command and the related tests/docs. The plugin now focuses on the provider route, model catalog, billing modes, balance and settings.
+
+## 0.3.0
+
+- Complete live model catalog: `GET /v1/models` is fetched even without a key (it is public and returns the full catalog; with a key it returns the enabled subset), the `coralbricks/` id namespace is stripped, and the contract v2 fields (`max_output_tokens`, `input_modalities`, `capabilities.reasoning`, `pricing`, `endpoints`, `lifecycle`) are read. Snapshot entries now carry the same image, reasoning, output-limit and price facts.
+- Output budget: `max_tokens` is omitted by default so CoralBricks applies the model default (128K, or 384K on DeepSeek V4.1 Flash) and fits it to the remaining context; `maxOutputTokens` is now an optional cap.
+- Settings model list shows context window, max output, image input, reasoning support and prices per model.
+
+## 0.2.0
+
+- Distinguish CoralBricks' two billing modes: `mode: api` (pay-as-you-go, prepaid balance) and `mode: subscription` ($9.99/month, unlimited tokens, one request at a time).
+- Settings page: billing-mode selector, subscription plan card, client concurrency cap, balance panel only in API mode.
+- Subscription mode queues concurrent chat requests to one lane by default (`maxConcurrency: 2` for a second lane), hides the prepaid balance from the page, the Models card and `/coralbricks`, and labels the provider `Coral Bricks (Subscription)`.
+- `/coralbricks` reports the billing mode; API mode still prints the prepaid balance.
+
+## 0.1.0
+
+- Initial release.
+- `coralbricks` provider route using CoralBricks' OpenAI-compatible Chat Completions endpoint.
+- Live `/v1/models` catalog with in-memory and on-disk cache, plus a bundled snapshot of the 14 public chat models with prices and tiers.
+- Reasoning (`reasoning_content` / `reasoning` / `reasoning_details`), tool calls, usage mapping, image-gated input and error classification.
+- Coral Bricks settings page: API key (credential store), API base, connectivity probe, prepaid balance (`/v1/quota`), per-model visibility, display names, context-window overrides, output budget and `prompt_cache_key`.
+- Models-page provider card and `/coralbricks` command.
+- Unit tests for messages, request bodies, stream decoding, catalog merge/cache, quota, errors and the command.

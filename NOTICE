@@ -1,0 +1,11 @@
+dsh-coralbricks-provider
+Copyright (c) 2026 dsh-coralbricks-provider contributors
+
+This plugin is modeled after and ports patterns and code from
+dsh-commandcode-provider (https://github.com/mars-sea/dsh-commandcode-provider),
+Copyright (c) 2026 Mars-Sea, licensed under the MIT License.
+
+It is an unofficial, community-maintained integration. It is not affiliated
+with or endorsed by Coral Bricks. CoralBricks is a trademark of its owner.
+You need your own CoralBricks account and API key, and CoralBricks' terms of
+service apply.
