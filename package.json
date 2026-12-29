@@ -1,6 +1,6 @@
 {
   "name": "dsh-coralbricks-provider",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "DeepSeek Harness LLM provider plugin for CoralBricks: API and Subscription billing modes, complete live model catalog, prepaid balance and a settings page for the OpenAI-compatible Coral inference API. Modeled after dsh-commandcode-provider.",
   "icon": "./icon.svg",
   "type": "module",
@@ -28,7 +28,7 @@
         "0.3.0-rc.4": "compatible",
         "0.4.0-rc.1": "compatible"
       },
-      "dsh": "^0.3.0-rc.2 || ^0.4.0-rc.1"
+      "dsh": ">=0.3.0-rc.2"
     },
     "client": {
       "inject": [
@@ -62,7 +62,7 @@
   },
   "engines": {
     "node": ">=24.9",
-    "dsh": "^0.3.0-rc.2 || ^0.4.0-rc.1"
+    "dsh": ">=0.3.0-rc.2"
   },
   "publishConfig": {
     "access": "public"
@@ -89,19 +89,19 @@
   "license": "MIT",
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.2.0 || ~4.3.0",
-    "@deepseek-ai/dsh-api-remotes": "^0.3.0-rc.2 || ^0.4.0-rc.1",
-    "@deepseek-ai/dsh-attachment": "^0.3.0-rc.2 || ^0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.2 || ^0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-renderer": "^0.3.0-rc.2 || ^0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-settings": "^0.3.0-rc.2 || ^0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-slots": "^0.3.0-rc.2 || ^0.4.0-rc.1",
-    "@deepseek-ai/dsh-commands": "^0.3.0-rc.2 || ^0.4.0-rc.1",
-    "@deepseek-ai/dsh-credentials": "^0.3.0-rc.2 || ^0.4.0-rc.1",
-    "@deepseek-ai/dsh-launch-environment": "^0.3.0-rc.2 || ^0.4.0-rc.1",
-    "@deepseek-ai/dsh-llm": "^0.3.0-rc.2 || ^0.4.0-rc.1",
-    "@deepseek-ai/dsh-settings": "^0.3.0-rc.2 || ^0.4.0-rc.1",
-    "@deepseek-ai/dsh-timeout": "^0.3.0-rc.2 || ^0.4.0-rc.1",
-    "@deepseek-ai/dsh-typert-protocol": "^0.3.0-rc.2 || ^0.4.0-rc.1",
+    "@deepseek-ai/dsh-api-remotes": ">=0.3.0-rc.2",
+    "@deepseek-ai/dsh-attachment": ">=0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-locale": ">=0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-renderer": ">=0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-settings": ">=0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-slots": ">=0.3.0-rc.2",
+    "@deepseek-ai/dsh-commands": ">=0.3.0-rc.2",
+    "@deepseek-ai/dsh-credentials": ">=0.3.0-rc.2",
+    "@deepseek-ai/dsh-launch-environment": ">=0.3.0-rc.2",
+    "@deepseek-ai/dsh-llm": ">=0.3.0-rc.2",
+    "@deepseek-ai/dsh-settings": ">=0.3.0-rc.2",
+    "@deepseek-ai/dsh-timeout": ">=0.3.0-rc.2",
+    "@deepseek-ai/dsh-typert-protocol": ">=0.3.0-rc.2",
     "@deepseek-ai/schemastery": "~3.20.0 || ~3.21.0",
     "react": "^18.2.0 || ^19.0.0"
   },

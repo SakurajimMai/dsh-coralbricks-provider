@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Relaxed `engines.dsh` to `>=0.3.0-rc.2` (and matching `dsh-*` peer ranges) so DSH only enforces a minimum version instead of rejecting newer DSH releases such as 0.4.x, 0.5.x or later.
+
 ## 0.4.0
 
 - Added compatibility with DSH `0.4.0-rc.1` (cordis 4.3): client Remote namespaces are injected under both the new `remote:<name>` associated service key and the legacy `remote.<name>` spelling, so the bundle attaches once on DSH 0.3.x and 0.4.x.

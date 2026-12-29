@@ -26,7 +26,7 @@ Repository: https://github.com/SakurajimMai/dsh-coralbricks-provider
 | | |
 |---|---|
 | Repository | https://github.com/SakurajimMai/dsh-coralbricks-provider |
-| DSH version | `0.3.0-rc.2` – `0.4.0-rc.1` (`engines.dsh: ^0.3.0-rc.2 \|\| ^0.4.0-rc.1`) |
+| DSH version | `>=0.3.0-rc.2` (`engines.dsh: >=0.3.0-rc.2`) |
 | Node.js | `>=24.9` |
 | Install (npm) | `dsh plugin --profile web add dsh-coralbricks-provider` |
 | Config file | `$DSH_HOME/settings.yaml` → `llm-coralbricks:` |
