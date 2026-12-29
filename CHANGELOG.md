@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- Added compatibility with DSH `0.4.0-rc.1` (cordis 4.3): client Remote namespaces are injected under both the new `remote:<name>` associated service key and the legacy `remote.<name>` spelling, so the bundle attaches once on DSH 0.3.x and 0.4.x.
+- Declared `engines.dsh: ^0.3.0-rc.2 || ^0.4.0-rc.1` and matching peer dependency ranges; updated `dsh.compatibility` and development dependencies to `0.4.0-rc.1`.
+- Verified against DSH 0.4.0-rc.1: typecheck, unit tests, build, fresh-profile install and web boot.
+
 ## 0.3.2
 
 - Removed the hardcoded model snapshot (`MODEL_SNAPSHOT`), static price tables and hardcoded subscription figures/model lists; the catalog, capabilities and pricing now come exclusively from the live `GET /v1/models` endpoint and its per-scope cache.

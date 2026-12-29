@@ -11,6 +11,7 @@ import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import { REMOTE_CONTRIBUTION, type CoralCatalog, type CoralProbeWire, type CoralQuotaWire } from '../wire.ts'
 import type { RemoteEnvelope } from './settings-contract.ts'
 import { readableErrorText } from '../readable-error.ts'
+import { injectRemoteNamespace } from './remote-namespace.ts'
 
 /** Envelope-returning Remote callers for the settings controller. */
 export interface CoralRemote {
@@ -50,7 +51,7 @@ export function mountCoralRemote(
       // Cordis only serves services a fiber declares in `inject`, and the
       // namespace service exists only after the mount — so the inject is
       // registered dynamically once the mount lands.
-      ctx.inject(['remote.coralbricks'], (namespaceCtx) => {
+      injectRemoteNamespace(ctx, 'coralbricks', (namespaceCtx) => {
         if (namespace !== undefined) on.disconnected()
         const mounted = ++generation
         namespace = (namespaceCtx.remote as unknown as { coralbricks: CoralNamespace }).coralbricks

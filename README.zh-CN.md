@@ -26,7 +26,7 @@
 | | |
 |---|---|
 | 仓库地址 | https://github.com/SakurajimMai/dsh-coralbricks-provider |
-| DSH 版本 | `0.3.0-rc.2` – `0.3.0-rc.4`（`engines.dsh: ^0.3.0-rc.2`） |
+| DSH 版本 | `0.3.0-rc.2` – `0.4.0-rc.1`（`engines.dsh: ^0.3.0-rc.2 \|\| ^0.4.0-rc.1`） |
 | Node.js | `>=24.9` |
 | 安装（npm） | `dsh plugin --profile web add dsh-coralbricks-provider` |
 | 配置文件 | `$DSH_HOME/settings.yaml` → `llm-coralbricks:` |

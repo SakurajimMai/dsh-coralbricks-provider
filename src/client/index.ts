@@ -29,6 +29,7 @@ import { CoralProviderCard } from './card.tsx'
 import { PAGE_CSS, PAGE_CSS_ID } from './styles.ts'
 import { zh, en } from './locales.ts'
 import { createSnapshotStore } from './snapshot-store.ts'
+import { injectRemoteNamespace } from './remote-namespace.ts'
 
 /** Install one stylesheet by id and return a disposer for its owning effect. */
 function injectCss(id: string, css: string): () => void {
@@ -54,7 +55,7 @@ function injectCss(id: string, css: string): () => void {
 export function apply(ctx: Context): void {
   ctx.effect(() => injectCss(PAGE_CSS_ID, PAGE_CSS), 'dsh-coralbricks-provider: page css')
   ctx.effect(() => ctx.locale.register('settings.coralbricks', { zh, en }), 'dsh-coralbricks-provider: page copy')
-  ctx.inject(['remote.credentials'], (remoteCtx) => {
+  injectRemoteNamespace(ctx, 'credentials', (remoteCtx) => {
     const credentials = (remoteCtx.remote as unknown as { credentials: CredentialsApi }).credentials
     applyClientSurfaces(remoteCtx, credentials)
   })
@@ -62,10 +63,11 @@ export function apply(ctx: Context): void {
 
 /** Mount the one shared UI implementation. */
 function applyClientSurfaces(ctx: Context, credentials: CredentialsApi): void {
-  // This plugin's own binding of the `llm-coralbricks` namespace over
-  // `remote.settings`. The namespace object is captured from an INJECT-SCOPED
-  // context, never read off `ctx.remote`: `remote.settings` is a Cordis
-  // service nested under `remote`, and reading it without inject throws.
+  // This plugin's own binding of the `llm-coralbricks` namespace over the
+  // settings Remote (`remote:settings` on DSH 0.4+, `remote.settings` on
+  // 0.3.x). The namespace object is captured from an INJECT-SCOPED context,
+  // never read off `ctx.remote`: the settings namespace is a Cordis service
+  // associated with `remote`, and reading it without inject throws.
   let settingsNamespace: SettingsRemoteNamespace | undefined
   const scope = createSettingsScope<Record<string, unknown>>(
     ctx as unknown as SettingsScopeContext,
@@ -73,7 +75,7 @@ function applyClientSurfaces(ctx: Context, credentials: CredentialsApi): void {
     () => settingsNamespace,
   )
   ctx.effect(() => () => { void scope.dispose() }, 'dsh-coralbricks-provider: settings scope')
-  ctx.inject(['remote.settings'], (settingsCtx) => {
+  injectRemoteNamespace(ctx, 'settings', (settingsCtx) => {
     const mounted = (settingsCtx.remote as unknown as { settings: SettingsRemoteNamespace }).settings
     if (settingsNamespace !== undefined && settingsNamespace !== mounted) scope.reset()
     settingsNamespace = mounted

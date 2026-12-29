@@ -87,7 +87,7 @@ export interface SettingsRemoteNamespace {
  *
  * This is a SEAM rather than a property on {@link SettingsScopeContext}
  * because the namespace has to be captured inside a context that declares it
- * (`ctx.inject(['remote.settings'], (settingsCtx) => …)`). Reading it off our
+ * (`ctx.inject(['remote:settings'], (settingsCtx) => …)` (or `remote.settings` on DSH 0.3.x)). Reading it off our
  * own `ctx.remote` throws `cannot get property "remote.settings" without
  * inject` inside this module's `try`/`catch` — silently, with no describe ever
  * sent and the scope stuck on its initial `writable: false` snapshot. Do not
