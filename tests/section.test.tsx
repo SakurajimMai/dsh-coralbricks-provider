@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { useSyncExternalStore } from 'react'
 import TestRenderer, { act } from 'react-test-renderer'
+import type { AccountsState } from '../src/client/accounts.ts'
 import { CoralSettingsPage } from '../src/client/section.tsx'
 import { CoralSettingsController, type PageState } from '../src/client/settings.ts'
 import { en } from '../src/client/locales.ts'
@@ -94,6 +95,7 @@ test('settings page renders the catalog, key status and balance', async () => {
     probe: () => { void controller.probe() },
     setApiKey: (value: string) => controller.setApiKey(value),
     clearApiKey: () => controller.clearApiKey(),
+    ...accountsProps,
   }
 
   let renderer: TestRenderer.ReactTestRenderer
@@ -150,6 +152,7 @@ test('settings page shows the subscription panel instead of the balance in subsc
     probe: () => { void controller.probe() },
     setApiKey: (value: string) => controller.setApiKey(value),
     clearApiKey: () => controller.clearApiKey(),
+    ...accountsProps,
   }
   let renderer: TestRenderer.ReactTestRenderer
   await act(async () => {
@@ -208,6 +211,7 @@ test('switching from stored subscription to unsaved api mode does not query quot
     probe: () => { void controller.probe() },
     setApiKey: (value: string) => controller.setApiKey(value),
     clearApiKey: () => controller.clearApiKey(),
+    ...accountsProps,
   }
   let renderer: TestRenderer.ReactTestRenderer
   await act(async () => {
@@ -215,6 +219,106 @@ test('switching from stored subscription to unsaved api mode does not query quot
   })
   await act(async () => { controller.editMode('api') })
   assert.equal(quotaCalls, 0)
+  controller.dispose()
+  await act(async () => { renderer!.unmount() })
+})
+
+const accountsProps = {
+  useCoralAccounts: <T,>(selector: (state: AccountsState) => T): T =>
+    selector({
+      status: 'ready' as const,
+      writable: true,
+      accounts: [],
+      add: { open: false, id: '', label: '', mode: 'subscription' as const, invalidId: false, duplicate: false },
+      savedCount: 0,
+    }),
+  editAccount: () => undefined,
+  editAccountMode: () => undefined,
+  saveAccount: () => undefined,
+  discardAccounts: () => undefined,
+  removeAccount: () => undefined,
+  addAccountOpen: () => undefined,
+  editAdd: () => undefined,
+  editAddMode: () => undefined,
+  addAccount: () => undefined,
+  refreshAccountQuota: () => undefined,
+  probeAccount: () => undefined,
+  setAccountKey: async () => ({ ok: true }),
+  clearAccountKey: async () => ({ ok: true }),
+}
+
+
+
+test('settings page renders the accounts manager rows', async () => {
+  const controller = makeController()
+  await controller.refreshCredentials()
+  await controller.refreshCatalog()
+
+  const accountsState: AccountsState = {
+    status: 'ready',
+    writable: true,
+    accounts: [{
+      id: 'coding',
+      route: 'coralbricks-coding',
+      label: 'Coding Agent Plan',
+      labelDraft: 'Coding Agent Plan',
+      labelDirty: false,
+      mode: 'subscription',
+      modeDirty: false,
+      apiKeyEnv: '',
+      keyEnvDraft: '',
+      keyEnvDirty: false,
+      keyConfigured: true,
+      keyWritable: true,
+      concurrencyDraft: '',
+      concurrencyDirty: false,
+      quota: { loading: false },
+      probe: { status: 'idle' },
+    }],
+    add: { open: false, id: '', label: '', mode: 'subscription' as const, invalidId: false, duplicate: false },
+    savedCount: 0,
+  }
+  const accountsPropsLocal = {
+    ...accountsProps,
+    useCoralAccounts: <T,>(selector: (state: AccountsState) => T): T => selector(accountsState),
+  }
+
+  const useCoralSettings = <T,>(selector: (state: PageState) => T): T => {
+    const state = useSyncExternalStore(
+      listener => controller.subscribe(listener),
+      () => controller.getSnapshot(),
+    )
+    return selector(state)
+  }
+  const props = {
+    t: t as never,
+    useCoralSettings,
+    edit: (field: 'apiBase' | 'maxConcurrency' | 'contextWindow' | 'maxOutputTokens', text: string) => controller.edit(field, text),
+    editMode: (mode: 'api' | 'subscription') => controller.editMode(mode),
+    editModelName: (id: string, text: string) => controller.editModelName(id, text),
+    editContextOverride: (id: string, text: string) => controller.editContextOverride(id, text),
+    toggleModel: (id: string, visible: boolean) => controller.toggleModel(id, visible),
+    setPromptCacheKey: (value: boolean) => controller.setPromptCacheKey(value),
+    resetModels: () => controller.resetModels(),
+    save: () => { void controller.save() },
+    discard: () => controller.discard(),
+    refreshQuota: () => { void controller.refreshQuota() },
+    refreshCatalog: () => { void controller.refreshCatalog() },
+    refreshCredentials: () => { void controller.refreshCredentials() },
+    refreshSettings: () => controller.refreshSettings(),
+    probe: () => { void controller.probe() },
+    setApiKey: (value: string) => controller.setApiKey(value),
+    clearApiKey: () => controller.clearApiKey(),
+    ...accountsPropsLocal,
+  }
+
+  let renderer: TestRenderer.ReactTestRenderer
+  await act(async () => {
+    renderer = TestRenderer.create(<CoralSettingsPage {...props} />)
+  })
+  const text = JSON.stringify(renderer!.toJSON())
+  assert.match(text, /coralbricks-coding/)
+  assert.match(text, /Coding Agent Plan/)
   controller.dispose()
   await act(async () => { renderer!.unmount() })
 })

@@ -7,7 +7,9 @@
  * namespace it curates no layout for (`llm-coralbricks`) that editor is a bare
  * shell with a disabled apply. This panel watches the slot outlet's siblings
  * and, while the official editor is open, hides the shell and shows the real
- * controls. Closed, it renders nothing and the row looks like any other.
+ * controls — per account, because a multi-account setup renders one row per
+ * `coralbricks[-<id>]` route. Closed, it renders nothing and the row looks
+ * like any other.
  *
  * Modeled after dsh-commandcode-provider's card (MIT).
  *
@@ -18,6 +20,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type { CoralSettingsKey } from './locales.ts'
 import type { PageState } from './settings.ts'
+import type { AccountRowState, AccountsState } from './accounts.ts'
 
 /**
  * The Models-page extension slots, merged into the SlotMap with the exact
@@ -63,10 +66,13 @@ export type ProviderCardOwnerProps = ProviderCardExtrasOwnerProps
 export interface CoralCardProps {
   t: Translate<CoralSettingsKey>
   useCoralSettings<T>(selector: (state: PageState) => T): T
+  useCoralAccounts<T>(selector: (state: AccountsState) => T): T
   save(): void
   discard(): void
   refreshCredentials(): void
   setApiKey(value: string): Promise<{ ok: boolean; message?: string }>
+  setAccountKey(id: string, value: string): Promise<{ ok: boolean; message?: string }>
+  refreshAccountQuota(id: string): void
 }
 
 /** The slot whose outlet anchors this panel inside the Models row. */
@@ -84,10 +90,18 @@ export function adjacentEditorCard(wrapper: { previousElementSibling: { classNam
   return null
 }
 
+/** Which account one Models-page row serves, from its route id. */
+function rowAccount(state: AccountsState, provider: string): AccountRowState | undefined {
+  return provider === 'coralbricks' ? undefined : state.accounts.find(row => row.route === provider)
+}
+
 /** The Models-page provider card. */
 export function CoralProviderCard(props: CoralCardProps & ProviderCardOwnerProps): ReactNode {
   const { t } = props
   const state = props.useCoralSettings(snapshot => snapshot)
+  const accounts = props.useCoralAccounts(snapshot => snapshot)
+  const extra = rowAccount(accounts, props.provider.provider)
+  const mode = extra?.mode ?? state.mode
   const [keyDraft, setKeyDraft] = useState('')
   const [keyNotice, setKeyNotice] = useState<{ tone: 'error' | 'success'; text: string } | undefined>(undefined)
   const [editorOpen, setEditorOpen] = useState(false)
@@ -118,16 +132,32 @@ export function CoralProviderCard(props: CoralCardProps & ProviderCardOwnerProps
   }, [])
 
   useEffect(() => {
-    if (editorOpen && !state.apiKeyKnown) props.refreshCredentials()
-  }, [editorOpen, state.apiKeyKnown, props])
+    if (!editorOpen) return
+    if (extra !== undefined) {
+      if (extra.keyConfigured === undefined) props.refreshCredentials()
+      if (extra.mode === 'api' && extra.keyConfigured === true && extra.quota.value === undefined && !extra.quota.loading) {
+        props.refreshAccountQuota(extra.id)
+      }
+      return
+    }
+    if (!state.apiKeyKnown) props.refreshCredentials()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editorOpen, extra?.keyConfigured, extra?.mode, extra?.quota.value, extra?.quota.loading, state.apiKeyKnown, props])
 
-  const configured = state.apiKeyKnown ? state.apiKeyConfigured : props.keyConfigured
-  const keyDot = !state.apiKeyKnown ? 'cb-dot cb-dotUnknown' : configured ? 'cb-dot cb-dotOk' : 'cb-dot cb-dotMissing'
-  const keyLabel = !state.apiKeyKnown ? t('apiKeyUnknown') : configured ? t('apiKeyConfigured') : t('apiKeyMissing')
+  const keyKnown = extra !== undefined ? extra.keyConfigured !== undefined : state.apiKeyKnown
+  const keyConfigured = keyKnown
+    ? (extra !== undefined ? extra.keyConfigured === true : state.apiKeyConfigured)
+    : props.keyConfigured
+  const keyWritable = extra !== undefined ? extra.keyWritable !== false : state.apiKeyWritable
+  const keyDot = !keyKnown ? 'cb-dot cb-dotUnknown' : keyConfigured ? 'cb-dot cb-dotOk' : 'cb-dot cb-dotMissing'
+  const keyLabel = !keyKnown ? t('apiKeyUnknown') : keyConfigured ? t('apiKeyConfigured') : t('apiKeyMissing')
+  const quota = extra !== undefined ? extra.quota : state.quota
 
   const saveKey = async (): Promise<void> => {
     setKeyNotice(undefined)
-    const result = await props.setApiKey(keyDraft)
+    const result = extra !== undefined
+      ? await props.setAccountKey(extra.id, keyDraft)
+      : await props.setApiKey(keyDraft)
     if (result.ok) {
       setKeyDraft('')
       setKeyNotice({ tone: 'success', text: t('apiKeySaved') })
@@ -150,7 +180,8 @@ export function CoralProviderCard(props: CoralCardProps & ProviderCardOwnerProps
           <section className="cb-card">
             <div className="cb-row cb-rowBetween">
               <span className="cb-label">
-                {t('cardTitle')} · {state.mode === 'subscription' ? t('modeSubscription') : t('modeApi')}
+                {extra !== undefined ? extra.route : t('cardTitle')} · {mode === 'subscription' ? t('modeSubscription') : t('modeApi')}
+                {extra?.label !== undefined && extra.label !== '' ? ` · ${extra.label}` : ''}
               </span>
               <span className="cb-row">
                 <span className={keyDot} aria-hidden="true" />
@@ -165,14 +196,14 @@ export function CoralProviderCard(props: CoralCardProps & ProviderCardOwnerProps
                 aria-label={t('apiKeyLabel')}
                 placeholder={t('apiKeyPlaceholder')}
                 value={keyDraft}
-                disabled={!state.writable || !state.apiKeyWritable}
+                disabled={!state.writable || !keyWritable}
                 onChange={event => setKeyDraft(event.target.value)}
                 onKeyDown={event => { if (event.key === 'Enter' && keyDraft.trim() !== '') void saveKey() }}
               />
               <button
                 type="button"
                 className="cb-button cb-buttonPrimary"
-                disabled={!state.writable || !state.apiKeyWritable || keyDraft.trim() === ''}
+                disabled={!state.writable || !keyWritable || keyDraft.trim() === ''}
                 onClick={() => { void saveKey() }}
               >
                 {t('apiKeySave')}
@@ -181,14 +212,14 @@ export function CoralProviderCard(props: CoralCardProps & ProviderCardOwnerProps
             {keyNotice !== undefined
               ? <p className={keyNotice.tone === 'error' ? 'cb-error' : 'cb-success'}>{keyNotice.text}</p>
               : null}
-            {state.mode === 'api' && state.quota.value !== undefined
-              ? <p className="cb-hint">{t('cardBalance', { balance: `${state.quota.value.currency} ${state.quota.value.balance.toFixed(2)}` })}</p>
+            {mode === 'api' && quota.value !== undefined
+              ? <p className="cb-hint">{t('cardBalance', { balance: `${quota.value.currency} ${quota.value.balance.toFixed(2)}` })}</p>
               : null}
-            {state.mode === 'subscription'
+            {mode === 'subscription'
               ? <p className="cb-hint">{t('subscriptionConcurrency')}</p>
               : null}
             <p className="cb-hint">{t('apiKeyHint')}</p>
-            {state.dirty
+            {extra === undefined && state.dirty
               ? (
                 <div className="cb-footer">
                   <span className="cb-grow" />

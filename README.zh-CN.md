@@ -32,6 +32,7 @@
 | 配置文件 | `$DSH_HOME/settings.yaml` → `llm-coralbricks:` |
 | API Key 环境变量 | `CORAL_API_KEY` |
 | 状态命令 | `/coralbricks` |
+| 多账号 | `accounts` 字典 / 设置页「其他账号」，按计划（如 Coding Agent Plan、Personal Unlimited）分路由 |
 | Plan 模式 | DSH 0.4.0-rc.2+ 的 `/plan` 编码代理计划模式可直接使用，无需额外配置 |
 
 ### 获取 API Key
@@ -83,6 +84,29 @@ llm-coralbricks:
 ```
 
 `apiBase` 会去掉末尾斜杠；只填主机（如 `https://inference.coralbricks.ai`）会自动补上 `/v1`。含用户名或密码的 URL 会被拒绝——请使用凭据存储。
+
+### 多账号（Coding Agent Plan / Personal Unlimited 等）
+
+`accounts` 字典为每个账号生成一条独立模型路由（`coralbricks-<id>`），拥有自己的 Key、计费模式与该 Key 可用的模型子集，在选择器里按计划分别成组：
+
+```yaml
+llm-coralbricks:
+  mode: subscription
+  label: Personal Unlimited        # 默认账号（路由 coralbricks）的计划标注
+  accounts:
+    coding:                        # 路由 coralbricks-coding
+      label: Coding Agent Plan
+      mode: subscription
+      apiKeyEnv: CORAL_CODING      # 缺省按 CORAL_API_KEY_<ID大写> 推导
+    billing:                       # 路由 coralbricks-billing
+      label: Pay As You Go
+      mode: api
+      apiKeyEnv: CORAL_BILLING
+```
+
+- 每个 Key 的可用模型以该 Key 的 `/v1/models` 为准，互不共享；余额（API 账号）也按账号分别查询。
+- 新增/删除账号即时生效，无需重启；也可以直接在「设置 → Coral Bricks → 其他账号」里管理（添加、移除、计划标注、Key、并发），Models 页每个账号一张卡片，可整行移除。
+- 顶层平铺字段继续配置默认账号（路由 `coralbricks`），旧的单一 Key 配置完全兼容。
 
 ### Key 解析顺序
 

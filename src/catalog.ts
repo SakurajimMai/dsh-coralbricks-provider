@@ -219,6 +219,17 @@ export interface CatalogDeps {
 }
 
 /**
+ * Per-call catalog identity: one account's endpoint and key. Unset fields
+ * follow the global options, so the default account passes nothing.
+ */
+export interface CatalogIdentity {
+  /** Account API base override. */
+  apiBase?: string
+  /** Explicit key for this identity (already resolved). */
+  apiKey?: string
+}
+
+/**
  * The plugin's one catalog source: synchronous snapshot view, asynchronous
  * live refresh, and the on-disk cache.
  */
@@ -253,11 +264,12 @@ export class ModelCatalog {
   /**
    * Return the catalog, refreshing it from the live endpoint when the cache is
    * stale or the key presence changed. Never rejects: failures fall back to
-   * the on-disk cache and then the snapshot.
+   * the on-disk cache and then the snapshot. `identity` scopes the answer to
+   * one account's endpoint and key.
    */
-  async list(signal?: AbortSignal): Promise<readonly CoralModel[]> {
-    const options = this.deps.options()
-    const key = await this.deps.resolveApiKey().catch(() => undefined)
+  async list(signal?: AbortSignal, identity?: CatalogIdentity): Promise<readonly CoralModel[]> {
+    const options = this.effectiveOptions(identity)
+    const key = identity?.apiKey ?? await this.deps.resolveApiKey().catch(() => undefined)
     const scope = this.scopeFor(options, key)
     await this.loadFile(options, scope)
     const cached = this.memory.get(scope)
@@ -278,10 +290,18 @@ export class ModelCatalog {
   }
 
   /** Force one live fetch (used by the settings page's refresh button). */
-  async refresh(options = this.deps.options(), signal?: AbortSignal): Promise<readonly CoralModel[]> {
-    const key = await this.deps.resolveApiKey().catch(() => undefined)
-    const scope = this.scopeFor(options, key)
-    return this.refreshWithKey(options, key, scope, signal)
+  async refresh(options = this.deps.options(), signal?: AbortSignal, identity?: CatalogIdentity): Promise<readonly CoralModel[]> {
+    const effective = identity === undefined ? options : this.effectiveOptions(identity)
+    const key = identity?.apiKey ?? await this.deps.resolveApiKey().catch(() => undefined)
+    const scope = this.scopeFor(effective, key)
+    return this.refreshWithKey(effective, key, scope, signal)
+  }
+
+  /** Merge one account's endpoint override into the global options. */
+  private effectiveOptions(identity: CatalogIdentity | undefined): ResolvedOptions {
+    const options = this.deps.options()
+    if (identity?.apiBase === undefined) return options
+    return { ...options, apiBase: identity.apiBase }
   }
 
   private async refreshWithKey(

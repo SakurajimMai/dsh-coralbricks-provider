@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { parseErrorBody, classifyProviderError, errorFromResponse } from '../src/errors.ts'
 import { parseQuota, fetchQuota } from '../src/quota.ts'
 import { pickCommandLocale, commandDefinition } from '../src/commands.ts'
-import { resolveOptions } from '../src/config.ts'
 import { DEFAULT_CONTEXT_WINDOW, type CoralModel } from '../src/models.ts'
 
 const SAMPLE_MODELS: readonly CoralModel[] = [
@@ -70,40 +69,67 @@ test('pickCommandLocale follows config then LC_ALL/LANG', () => {
   assert.equal(pickCommandLocale(undefined, {}), 'zh')
 })
 
-test('command reports balance and model counts', async () => {
+const account = { id: 'default', route: 'coralbricks', apiKeyEnv: 'CORAL_API_KEY', mode: 'api' as const }
+
+test('command reports per-account balance and model counts', async () => {
   const command = commandDefinition({
-    options: () => resolveOptions({ visibleModels: ['model-fast'] }),
+    accounts: () => [account],
+    displayNameFor: () => 'Coral Bricks (API)',
     getQuota: async () => ({ currency: 'USD', balance: 12.5, fetchedAt: 1 }),
     listModels: async () => SAMPLE_MODELS,
+    countVisible: async () => 1,
     getLocale: () => 'en',
   })
   const result = await command.handler({ rawInput: '' } as never)
   assert.equal(result.kind, 'success')
   assert.match(result.text ?? '', /Prepaid balance: \$12\.50/)
-  assert.match(result.text ?? '', /Models: 2 in the catalog, 1 shown/)
+  assert.match(result.text ?? '', /Models: 2 for this key, 1 shown in pickers/)
 })
 
 test('command reports subscription mode without querying the balance', async () => {
   let quotaCalled = false
   const command = commandDefinition({
-    options: () => resolveOptions({ mode: 'subscription' }),
+    accounts: () => [{ ...account, mode: 'subscription' as const }],
+    displayNameFor: () => 'Coral Bricks (Subscription)',
     getQuota: async () => { quotaCalled = true; return { currency: 'USD', balance: 0, fetchedAt: 1 } },
     listModels: async () => SAMPLE_MODELS,
+    countVisible: async () => 2,
     getLocale: () => 'en',
   })
   const result = await command.handler({ rawInput: '' } as never)
   assert.equal(result.kind, 'success')
   assert.equal(quotaCalled, false)
-  assert.match(result.text ?? '', /Mode: Subscription/)
-  assert.match(result.text ?? '', /prepaid balance does not apply/)
-  assert.match(result.text ?? '', /Models: 2 in the catalog, 2 shown/)
+  assert.match(result.text ?? '', /Billing: Subscription/)
+  assert.match(result.text ?? '', /has no prepaid balance/)
+  assert.match(result.text ?? '', /Models: 2 for this key, 2 shown/)
+})
+
+test('command reports every configured account', async () => {
+  const command = commandDefinition({
+    accounts: () => [
+      account,
+      { id: 'coding', route: 'coralbricks-coding', apiKeyEnv: 'CORAL_CODING_API_KEY', mode: 'subscription' as const, label: 'Coding Agent Plan' },
+    ],
+    displayNameFor: (entry) => entry.label === undefined ? 'Coral Bricks (API)' : `Coral Bricks · ${entry.label}`,
+    getQuota: async () => ({ currency: 'USD', balance: 9, fetchedAt: 1 }),
+    listModels: async () => SAMPLE_MODELS,
+    countVisible: async () => 2,
+    getLocale: () => 'en',
+  })
+  const result = await command.handler({ rawInput: '' } as never)
+  assert.equal(result.kind, 'success')
+  assert.match(result.text ?? '', /Account default · Coral Bricks \(API\)/)
+  assert.match(result.text ?? '', /Account coding · Coral Bricks · Coding Agent Plan/)
+  assert.match(result.text ?? '', /Route: coralbricks-coding/)
 })
 
 test('command reports a quota failure as an error result', async () => {
   const command = commandDefinition({
-    options: () => resolveOptions({}),
+    accounts: () => [account],
+    displayNameFor: () => 'Coral Bricks (API)',
     getQuota: async () => { throw new Error('HTTP 401') },
     listModels: async () => SAMPLE_MODELS,
+    countVisible: async () => 2,
     getLocale: () => 'en',
   })
   const result = await command.handler({ rawInput: '' } as never)

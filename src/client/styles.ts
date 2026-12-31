@@ -53,5 +53,6 @@ export const PAGE_CSS = `
 .cb-grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .cb-field{display:flex;flex-direction:column;gap:4px;min-width:0}
 .cb-cardWrap{display:flex;flex-direction:column;gap:8px}
+.cb-accountRow{display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2)}
 @media (max-width:560px){.cb-modelRow{grid-template-columns:20px minmax(0,1fr);}.cb-modelRow .cb-input{grid-column:2;}.cb-grid2{grid-template-columns:1fr}}
 `

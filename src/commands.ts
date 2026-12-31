@@ -1,5 +1,6 @@
 /**
- * `/coralbricks` slash command — prepaid balance and model catalog summary.
+ * `/coralbricks` slash command — per-account billing summary and model
+ * catalog sizes.
  *
  * The command runs Host-side and has no access to the client's locale
  * service, so its language is resolved per invocation from `Config.lang`
@@ -12,7 +13,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { CommandDefinition } from '@deepseek-ai/dsh-commands'
 import type { CoralModel } from './models.ts'
 import type { CoralQuota } from './quota.ts'
-import type { ResolvedOptions } from './config.ts'
+import type { CoralAccount } from './accounts.ts'
 
 /** Locale the command renders in. */
 export type CommandLocale = 'zh' | 'en'
@@ -27,23 +28,27 @@ export function pickCommandLocale(explicit: string | undefined, env: NodeJS.Proc
 const COPY = {
   en: {
     title: 'Coral Bricks',
+    accountLine: 'Account {id} · {name}',
+    route: 'Route: {route}',
     balance: 'Prepaid balance: {balance}',
     pending: 'Pending spend: {pending}',
-    models: 'Models: {total} in the catalog, {visible} shown in pickers',
-    modeApi: 'Mode: API (pay-as-you-go, prepaid balance)',
-    modeSubscription: 'Mode: Subscription (flat monthly plan, unlimited tokens, one request at a time)',
-    subscriptionNote: 'The prepaid balance does not apply to a subscription key; the models enabled for the key are listed by /v1/models.',
-    error: 'Coral Bricks: {message}',
+    models: 'Models: {total} for this key, {visible} shown in pickers',
+    modeApi: 'Billing: API (pay-as-you-go, prepaid balance)',
+    modeSubscription: 'Billing: Subscription (flat monthly plan, unlimited tokens, one request at a time)',
+    subscriptionNote: 'A subscription key has no prepaid balance; its models follow /v1/models.',
+    error: 'Error: {message}',
   },
   zh: {
     title: 'Coral Bricks',
+    accountLine: '账号 {id} · {name}',
+    route: '路由：{route}',
     balance: '预付余额：{balance}',
     pending: '待结算金额：{pending}',
-    models: '模型：目录共 {total} 个，选择器显示 {visible} 个',
-    modeApi: '模式：API（按量付费，预付费余额）',
-    modeSubscription: '模式：订阅（按月订阅，不限 token，同一时间一个请求）',
-    subscriptionNote: '订阅 Key 不使用预付余额；该 Key 可用的模型以 /v1/models 返回为准。',
-    error: 'Coral Bricks：{message}',
+    models: '模型：该 Key 可用 {total} 个，选择器显示 {visible} 个',
+    modeApi: '计费：API（按量付费，预付费余额）',
+    modeSubscription: '计费：订阅（按月订阅，不限 token，同一时间一个请求）',
+    subscriptionNote: '订阅 Key 不使用预付余额；可用模型以 /v1/models 返回为准。',
+    error: '错误：{message}',
   },
 } as const
 
@@ -62,9 +67,16 @@ function money(amount: number, currency: string): string {
 
 /** Dependencies the command needs. */
 export interface CoralCommandDeps {
-  options: () => ResolvedOptions
-  getQuota: () => Promise<CoralQuota>
-  listModels: () => Promise<readonly CoralModel[]>
+  /** Current account list. */
+  accounts: () => readonly CoralAccount[]
+  /** Display name of one account. */
+  displayNameFor: (account: CoralAccount) => string
+  /** One account's prepaid balance. */
+  getQuota: (account: CoralAccount) => Promise<CoralQuota>
+  /** One account's raw model list. */
+  listModels: (account: CoralAccount) => Promise<readonly CoralModel[]>
+  /** How many of one account's models the pickers show. */
+  countVisible: (account: CoralAccount) => Promise<number>
   getLocale: () => CommandLocale
 }
 
@@ -72,46 +84,38 @@ export interface CoralCommandDeps {
 export function commandDefinition(deps: CoralCommandDeps): CommandDefinition {
   return {
     name: 'coralbricks',
-    description: 'CoralBricks prepaid balance and model catalog',
+    description: 'CoralBricks per-account balance and model catalog',
     input: { hint: '[status]' },
     handler: async () => {
       const locale = deps.getLocale()
       const copy = COPY[locale]
-      const lines: string[] = [copy.title, '']
+      const lines: string[] = [copy.title]
       const failures: string[] = []
-      const options = deps.options()
-      const subscription = options.mode === 'subscription'
-      lines.push(subscription ? copy.modeSubscription : copy.modeApi)
-      if (subscription) {
-        lines.push(copy.subscriptionNote)
-      } else {
-        try {
-          const quota = await deps.getQuota()
-          lines.push(
-            copy.balance.replace('{balance}', money(quota.balance, quota.currency)),
-          )
-          if (quota.pendingChargeCents !== undefined && quota.pendingChargeCents > 0) {
-            lines.push(copy.pending.replace('{pending}', money(quota.pendingChargeCents / 100, quota.currency)))
+      for (const account of deps.accounts()) {
+        lines.push('')
+        lines.push(copy.accountLine.replace('{id}', account.id).replace('{name}', deps.displayNameFor(account)))
+        lines.push(copy.route.replace('{route}', account.route))
+        lines.push(account.mode === 'subscription' ? copy.modeSubscription : copy.modeApi)
+        if (account.mode === 'subscription') {
+          lines.push(copy.subscriptionNote)
+        } else {
+          try {
+            const quota = await deps.getQuota(account)
+            lines.push(copy.balance.replace('{balance}', money(quota.balance, quota.currency)))
+            if (quota.pendingChargeCents !== undefined && quota.pendingChargeCents > 0) {
+              lines.push(copy.pending.replace('{pending}', money(quota.pendingChargeCents / 100, quota.currency)))
+            }
+          } catch (error: unknown) {
+            failures.push(`[${account.id}] ${error instanceof Error ? error.message : String(error)}`)
           }
+        }
+        try {
+          const models = await deps.listModels(account)
+          const visible = await deps.countVisible(account)
+          lines.push(copy.models.replace('{total}', String(models.length)).replace('{visible}', String(visible)))
         } catch (error: unknown) {
-          failures.push(error instanceof Error ? error.message : String(error))
+          failures.push(`[${account.id}] ${error instanceof Error ? error.message : String(error)}`)
         }
-      }
-      try {
-        const models = await deps.listModels()
-        let visible = 0
-        for (const model of models) {
-          const explicit = options.modelVisibility[model.id]
-          const shown = explicit !== undefined
-            ? explicit
-            : (options.visibleModels === undefined || options.visibleModels.length === 0
-                ? true
-                : options.visibleModels.includes(model.id))
-          if (shown) visible += 1
-        }
-        lines.push(copy.models.replace('{total}', String(models.length)).replace('{visible}', String(visible)))
-      } catch (error: unknown) {
-        failures.push(error instanceof Error ? error.message : String(error))
       }
       if (failures.length > 0) {
         return { kind: 'error', text: [...lines, '', ...failures.map(message => copy.error.replace('{message}', message))].join('\n') }
@@ -125,4 +129,3 @@ export function commandDefinition(deps: CoralCommandDeps): CommandDefinition {
 export function applyCoralCommands(ctx: Context, deps: CoralCommandDeps): void {
   ctx.commands.register(commandDefinition(deps))
 }
-

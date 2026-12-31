@@ -40,8 +40,17 @@ async function makeAdapter(mode: 'api' | 'subscription') {
     modelsCachePath: cachePath,
     mode,
   })
+  const accounts = () => [
+    { id: 'default', route: 'coralbricks', apiKey: 'cb_test', apiKeyEnv: 'CORAL_API_KEY', mode },
+  ]
   const catalog = new ModelCatalog({ options, resolveApiKey: async () => 'cb_test', fetch: fetchImpl })
-  const adapter = new CoralBricksAdapter({ options, resolveApiKey: async () => 'cb_test', catalog, fetch: fetchImpl })
+  const adapter = new CoralBricksAdapter({
+    options,
+    accounts,
+    resolveAccountKey: async () => 'cb_test',
+    catalog,
+    fetch: fetchImpl,
+  })
   return { adapter, getMaxActive: () => maxActive }
 }
 
@@ -83,11 +92,16 @@ test('resolveOptions defaults to api mode and accepts a concurrency override', (
 
 test('subscription mode rejects the prepaid balance query on the Host remote', async () => {
   const { CoralBricksRemoteService } = await import('../src/remote.ts')
+  type Service = InstanceType<typeof CoralBricksRemoteService>
   let calls = 0
-  const receiver = { deps: {
-    options: () => resolveOptions({ mode: 'subscription' }),
-    quota: () => { calls++; throw new Error('unexpected network call') },
-  } }
-  await assert.rejects(CoralBricksRemoteService.prototype.quota.call(receiver as never), /no prepaid balance/)
+  const receiver = Object.create(CoralBricksRemoteService.prototype) as Service
+  Object.defineProperty(receiver, 'deps', {
+    value: {
+      options: () => resolveOptions({ mode: 'subscription' }),
+      accountFor: () => ({ id: 'default', route: 'coralbricks', apiKeyEnv: 'CORAL_API_KEY', mode: 'subscription' as const }),
+      quotaFor: () => { calls++; throw new Error('unexpected network call') },
+    },
+  })
+  await assert.rejects(receiver.quota(), /no prepaid balance/)
   assert.equal(calls, 0)
 })

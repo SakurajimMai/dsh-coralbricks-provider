@@ -15,9 +15,9 @@ import { injectRemoteNamespace } from './remote-namespace.ts'
 
 /** Envelope-returning Remote callers for the settings controller. */
 export interface CoralRemote {
-  models(): Promise<RemoteEnvelope<CoralCatalog>>
-  quota(): Promise<RemoteEnvelope<CoralQuotaWire>>
-  probe(): Promise<RemoteEnvelope<CoralProbeWire>>
+  models(accountId?: string): Promise<RemoteEnvelope<CoralCatalog>>
+  quota(accountId?: string): Promise<RemoteEnvelope<CoralQuotaWire>>
+  probe(accountId?: string): Promise<RemoteEnvelope<CoralProbeWire>>
   readonly mounted: boolean
 }
 

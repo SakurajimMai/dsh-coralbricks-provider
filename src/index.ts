@@ -20,14 +20,17 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import type { LlmConfigurableProvider } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-commands'
 import type {} from '@deepseek-ai/dsh-credentials'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
-import { Config, DEFAULT_API_BASE, DEFAULT_API_KEY_ENV, resolveOptions, type ResolvedOptions } from './config.ts'
+import { Config, DEFAULT_API_BASE, resolveOptions, type ResolvedOptions } from './config.ts'
 import { unwrapVolatileConfig } from './config-volatile.ts'
 import { ModelCatalog } from './catalog.ts'
-import { CoralBricksAdapter, PROVIDER, PROVIDER_NAME } from './adapter.ts'
+import { CoralBricksAdapter, PROVIDER, accountDisplayName } from './adapter.ts'
+import { DEFAULT_ACCOUNT_ID, resolveAccounts, sameRoutes, type CoralAccount } from './accounts.ts'
 import { applyCoralRemote } from './remote.ts'
 import { applyCoralCommands, pickCommandLocale } from './commands.ts'
 
@@ -64,9 +67,22 @@ export {
   PROVIDER,
   PROVIDER_NAME,
   providerNameFor,
+  accountDisplayName,
   handleChatEvent,
 } from './adapter.ts'
 export type { CoralBricksAdapterDeps } from './adapter.ts'
+export {
+  DEFAULT_ACCOUNT_ID,
+  DEFAULT_ROUTE,
+  MAX_ACCOUNTS,
+  ACCOUNT_ID_PATTERN,
+  routeForAccountId,
+  accountIdForRoute,
+  resolveAccounts,
+  accountForRoute,
+  sameRoutes,
+} from './accounts.ts'
+export type { CoralAccount, AccountConfig } from './accounts.ts'
 export { fetchQuota, parseQuota } from './quota.ts'
 export type { CoralQuota } from './quota.ts'
 export { parseErrorBody, classifyProviderError, errorFromResponse, errorFromStreamEvent } from './errors.ts'
@@ -94,6 +110,13 @@ export type { CatalogModelOption, CoralCatalog, CoralQuotaWire, CoralProbeWire }
 export const name = 'llm-coralbricks'
 export const inject = ['llm']
 
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /** The loader committed an in-place volatile config update (field paths). */
+    'loader/volatile-update'(paths: readonly (readonly string[])[]): void
+  }
+}
+
 const NS = 'llm-coralbricks'
 
 /** The single provider route this plugin owns. */
@@ -106,6 +129,7 @@ export function apply(ctx: Context, config: Config): void {
   // cached plain snapshot would go stale on the very next write.
   const current = (): Config => unwrapVolatileConfig(config)
   const options = (): ResolvedOptions => resolveOptions(current())
+  const accounts = (): readonly CoralAccount[] => resolveAccounts(current())
 
   const resolveRef = async (ref: ReturnType<typeof options>['apiKeyEnv']): Promise<string | undefined> => {
     const credentials = ctx.get('credentials')
@@ -119,47 +143,91 @@ export function apply(ctx: Context, config: Config): void {
     return ambient !== undefined && ambient.value.length > 0 ? ambient.value : undefined
   }
 
-  const resolveApiKey = async (): Promise<string | undefined> => {
-    const resolved = options()
-    if (resolved.apiKey !== undefined) return resolved.apiKey
-    const value = await resolveRef(resolved.apiKeyEnv)
-    return value !== undefined && value.trim() !== '' ? value.trim() : undefined
+  const credentialRefValue = (name: string) => credentialRef(name)
+
+  const resolveAccountKey = async (account: CoralAccount): Promise<string | undefined> => {
+    const credentials = ctx.get('credentials')
+    const ref = credentialRefValue(account.apiKeyEnv)
+    if (credentials !== undefined) {
+      const hit = await credentials.resolve(ref)
+      if (hit?.value !== undefined && hit.value.trim() !== '') return hit.value.trim()
+    }
+    const ambient = launchEnvironmentOf(ctx).get(ref)
+    if (ambient !== undefined && ambient.value.length > 0) return ambient.value
+    // Fall back to the default account's reference so a multi-account setup
+    // that relies on one shared env var keeps working.
+    if (account.id !== DEFAULT_ACCOUNT_ID) {
+      const fallback = current().apiKeyEnv
+      if (typeof fallback === 'string' && fallback.trim() !== '' && fallback.trim() !== account.apiKeyEnv) {
+        return resolveRef(credentialRefValue(fallback.trim()))
+      }
+    }
+    return undefined
   }
 
   const catalog = new ModelCatalog({
     options,
-    resolveApiKey,
+    resolveApiKey: async () => {
+      const account = accounts()[0]
+      return account === undefined ? undefined : resolveAccountKey(account)
+    },
     onChange: () => { ctx.emit('llm/models-updated', PROVIDER) },
   })
   const adapter = new CoralBricksAdapter({
     options,
-    resolveApiKey,
+    accounts,
+    resolveAccountKey,
     catalog,
     resolveAttachments: () => ctx.get('attachments'),
   })
 
-  // The Models page card. An empty `settingsPath` means the whole
-  // `llm-coralbricks` section configures this provider.
-  ctx.llm.registerConfigurableProviders([
-    {
-      provider: PROVIDER,
-      displayName: PROVIDER_NAME,
-      settingsNs: NS,
-      settingsPath: [],
-      defaultBaseURL: DEFAULT_API_BASE,
-      nativeAuth: { env: [DEFAULT_API_KEY_ENV], oauth: false },
-    },
-  ])
-  ctx.llm.registerAdapter([PROVIDER], adapter)
+  // One Models-page row per account. The default account's row keeps its
+  // historical shape (`settingsPath: []`, the whole section configures it);
+  // extra accounts point at `accounts.<id>` so the official editor edits that
+  // account's fields and removing the row unsets exactly that account.
+  const directoryEntries = (): LlmConfigurableProvider[] => accounts().map(account => ({
+    provider: account.route,
+    displayName: accountDisplayName(account),
+    settingsNs: NS,
+    settingsPath: account.id === DEFAULT_ACCOUNT_ID ? [] : ['accounts', account.id],
+    defaultBaseURL: account.apiBaseOverride ?? DEFAULT_API_BASE,
+    nativeAuth: { env: [account.apiKeyEnv], oauth: false },
+  }))
+
+  // A volatile config update (settings write, profile edit) can add or remove
+  // accounts: re-register the adapter routes and directory rows, then tell
+  // the pickers to re-read. Registration is idempotent per route set, and the
+  // diff keeps quiet updates quiet.
+  let registeredRoutes: readonly CoralAccount[] = []
+  const adapterHandle = ctx.llm.registerAdapter(
+    accounts().map(account => account.route),
+    adapter,
+  )
+  const directoryHandle = ctx.llm.registerConfigurableProviders(directoryEntries())
+  registeredRoutes = accounts()
+  const syncAccounts = (): void => {
+    const next = accounts()
+    if (sameRoutes(registeredRoutes, next)) return
+    registeredRoutes = next
+    adapterHandle.replace(next.map(account => account.route))
+    directoryHandle.replace(directoryEntries())
+    ctx.emit('llm/models-updated', PROVIDER)
+  }
+  ctx.on('loader/volatile-update', () => { syncAccounts() })
 
   // The /coralbricks command rides the optional `commands` service: a child
   // fiber injects it, so it registers whenever the profile mounts
   // dsh-commands and the fiber simply never activates when it does not.
   ctx.inject(['commands'], (commandCtx) => {
     applyCoralCommands(commandCtx, {
-      options,
-      getQuota: () => adapter.getQuota(),
-      listModels: () => catalog.list(),
+      accounts,
+      displayNameFor: accountDisplayName,
+      getQuota: account => adapter.getQuota(account.id),
+      listModels: account => catalog.list(undefined, {
+        ...(account.apiBaseOverride === undefined ? {} : { apiBase: account.apiBaseOverride }),
+        ...(account.apiKey === undefined ? {} : { apiKey: account.apiKey }),
+      }),
+      countVisible: account => adapter.listModels(account.route).then(models => models.length),
       getLocale: () => pickCommandLocale(options().lang),
     })
   })
@@ -167,10 +235,11 @@ export function apply(ctx: Context, config: Config): void {
   // The settings page's catalog and balance facts: served
   // Host-side through the Typert Gateway, so the browser never holds the key.
   applyCoralRemote(ctx, {
+    accountFor: id => accounts().find(account => account.id === (id === undefined || id === '' ? DEFAULT_ACCOUNT_ID : id)),
     catalog,
     options,
-    quota: () => adapter.getQuota(),
-    probe: () => adapter.probe(),
+    quotaFor: account => adapter.getQuota(account.id),
+    probeFor: account => adapter.probe(account.id),
   })
 }
 

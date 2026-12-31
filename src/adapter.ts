@@ -26,7 +26,8 @@ import {
 } from '@deepseek-ai/dsh-llm'
 import type { AttachmentStore, ImageAttachmentRef, ImageRequestTarget } from '@deepseek-ai/dsh-attachment'
 import type { ResolvedOptions } from './config.ts'
-import type { ModelCatalog } from './catalog.ts'
+import { accountForRoute, type CoralAccount } from './accounts.ts'
+import type { ModelCatalog, CatalogIdentity } from './catalog.ts'
 import {
   DEFAULT_CONTEXT_WINDOW,
   effectiveContextWindow,
@@ -42,6 +43,7 @@ import { buildChatBody } from './request.ts'
 import { errorFromResponse, errorFromStreamEvent, errorFromThrown, parseErrorBody } from './errors.ts'
 import { readChatStream, handleChatEvent } from './stream.ts'
 import { fetchQuota, type CoralQuota } from './quota.ts'
+import { DEFAULT_ACCOUNT_ID, DEFAULT_ROUTE } from './accounts.ts'
 
 /** The single provider route this plugin owns. */
 export const PROVIDER = 'coralbricks'
@@ -52,6 +54,11 @@ export const PROVIDER_NAME = 'Coral Bricks'
 /** Human-readable provider name for a billing mode. */
 export function providerNameFor(mode: 'api' | 'subscription'): string {
   return mode === 'subscription' ? `${PROVIDER_NAME} (Subscription)` : `${PROVIDER_NAME} (API)`
+}
+
+/** Provider display name for one account: label wins, else the mode name. */
+export function accountDisplayName(account: Pick<CoralAccount, 'label' | 'mode'>): string {
+  return account.label !== undefined ? `${PROVIDER_NAME} · ${account.label}` : providerNameFor(account.mode)
 }
 
 interface LaneWaiter {
@@ -74,11 +81,13 @@ const EFFORT_NAMES: Record<string, string> = {
 
 /** Adapter dependencies wired by the plugin entry. */
 export interface CoralBricksAdapterDeps {
-  /** Current resolved options, read per request. */
+  /** Current resolved global options, read per request. */
   options: () => ResolvedOptions
-  /** Resolve the API key (literal, credential store, or launch environment). */
-  resolveApiKey: () => Promise<string | undefined>
-  /** The shared model catalog. */
+  /** Current account list, read per request (default + configured extras). */
+  accounts: () => readonly CoralAccount[]
+  /** Resolve one account's API key (literal, credential store, or launch environment). */
+  resolveAccountKey: (account: CoralAccount) => Promise<string | undefined>
+  /** The shared model catalog (scoped per endpoint + key). */
   catalog: ModelCatalog
   /** Durable attachment service, when the profile mounts one. */
   resolveAttachments?: () => AttachmentStore | undefined
@@ -114,9 +123,8 @@ function reasoningInfo(reasoning: ModelReasoning | undefined): LlmResolvedModelI
 export class CoralBricksAdapter extends LlmAdapter {
   private readonly deps: CoralBricksAdapterDeps
   private readonly fetchImpl: typeof fetch
-  /** In-flight chat requests counted against the client-side lane cap. */
-  private activeRequests = 0
-  private readonly laneWaiters: LaneWaiter[] = []
+  /** In-flight chat requests counted against each account's client-side lane cap. */
+  private readonly lanes = new Map<string, { active: number; waiters: LaneWaiter[] }>()
 
   constructor(deps: CoralBricksAdapterDeps) {
     super()
@@ -124,8 +132,29 @@ export class CoralBricksAdapter extends LlmAdapter {
     this.fetchImpl = deps.fetch ?? globalThis.fetch
   }
 
+  /** The account one provider route serves, or a clear failure for a stale route. */
+  accountFor(provider: string): CoralAccount {
+    const account = accountForRoute(this.deps.accounts(), provider)
+    if (account === undefined) {
+      throw new LlmError(
+        `llm-coralbricks: provider route "${provider}" is not configured;`
+        + ' add it back under config.accounts or pick another Coral Bricks account',
+        'NO_ADAPTER',
+      )
+    }
+    return account
+  }
+
+  /** The per-request catalog identity for one account. */
+  private identityFor(account: CoralAccount): CatalogIdentity {
+    return {
+      ...(account.apiBaseOverride === undefined ? {} : { apiBase: account.apiBaseOverride }),
+      ...(account.apiKey === undefined ? {} : { apiKey: account.apiKey }),
+    }
+  }
+
   override providerInfo(provider: string): LlmProviderInfo {
-    return { id: provider, name: providerNameFor(this.deps.options().mode) }
+    return { id: provider, name: accountDisplayName(this.accountFor(provider)) }
   }
 
   /**
@@ -134,55 +163,66 @@ export class CoralBricksAdapter extends LlmAdapter {
    * limited by the account instead, so it has no client-side cap unless
    * `maxConcurrency` is set.
    */
-  private concurrencyLimit(resolved: ResolvedOptions): number {
-    if (resolved.maxConcurrency !== undefined) return resolved.maxConcurrency
-    return resolved.mode === 'subscription' ? 1 : 0
+  private concurrencyLimit(account: CoralAccount): number {
+    if (account.maxConcurrency !== undefined) return account.maxConcurrency
+    return account.mode === 'subscription' ? 1 : 0
   }
 
-  private makeLaneRelease(): () => void {
+  private laneState(accountId: string): { active: number; waiters: LaneWaiter[] } {
+    let state = this.lanes.get(accountId)
+    if (state === undefined) {
+      state = { active: 0, waiters: [] }
+      this.lanes.set(accountId, state)
+    }
+    return state
+  }
+
+  private makeLaneRelease(accountId: string): () => void {
     let released = false
     return () => {
       if (released) return
       released = true
-      this.releaseLane()
+      this.releaseLane(accountId)
     }
   }
 
-  private grantLane(): () => void {
-    this.activeRequests += 1
-    return this.makeLaneRelease()
+  private grantLane(accountId: string): () => void {
+    this.laneState(accountId).active += 1
+    return this.makeLaneRelease(accountId)
   }
 
-  private releaseLane(): void {
-    this.activeRequests = Math.max(0, this.activeRequests - 1)
-    while (this.laneWaiters.length > 0) {
-      const next = this.laneWaiters[0]!
-      if (this.activeRequests >= next.limit) break
-      this.laneWaiters.shift()
+  private releaseLane(accountId: string): void {
+    const state = this.laneState(accountId)
+    state.active = Math.max(0, state.active - 1)
+    while (state.waiters.length > 0) {
+      const next = state.waiters[0]!
+      if (state.active >= next.limit) break
+      state.waiters.shift()
       if (next.signal !== undefined && next.onAbort !== undefined) {
         next.signal.removeEventListener('abort', next.onAbort)
       }
-      this.activeRequests += 1
-      next.resolve(this.makeLaneRelease())
+      state.active += 1
+      next.resolve(this.makeLaneRelease(accountId))
     }
   }
 
-  private async acquireLane(resolved: ResolvedOptions, signal?: AbortSignal): Promise<() => void> {
-    const limit = this.concurrencyLimit(resolved)
+  private async acquireLane(account: CoralAccount, signal?: AbortSignal): Promise<() => void> {
+    const limit = this.concurrencyLimit(account)
     if (limit <= 0) return () => {}
     signal?.throwIfAborted()
-    if (this.activeRequests < limit) return this.grantLane()
+    const state = this.laneState(account.id)
+    if (state.active < limit) return this.grantLane(account.id)
     return await new Promise<() => void>((resolve, reject) => {
       const waiter: LaneWaiter = { limit, resolve, reject, ...(signal === undefined ? {} : { signal }) }
       if (signal !== undefined) {
         waiter.onAbort = () => {
-          const index = this.laneWaiters.indexOf(waiter)
-          if (index >= 0) this.laneWaiters.splice(index, 1)
+          const index = state.waiters.indexOf(waiter)
+          if (index >= 0) state.waiters.splice(index, 1)
           reject(new LlmError('CoralBricks request aborted while waiting for a free lane', 'ABORTED'))
         }
         signal.addEventListener('abort', waiter.onAbort, { once: true })
       }
-      this.laneWaiters.push(waiter)
+      state.waiters.push(waiter)
     })
   }
 
@@ -191,7 +231,8 @@ export class CoralBricksAdapter extends LlmAdapter {
   }
 
   override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
-    const models = await this.deps.catalog.list()
+    const account = this.accountFor(provider)
+    const models = await this.deps.catalog.list(undefined, this.identityFor(account))
     const resolved = this.deps.options()
     const out: LlmModelInfo[] = []
     for (const model of models) {
@@ -206,9 +247,12 @@ export class CoralBricksAdapter extends LlmAdapter {
   }
 
   override async resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
-    const models = await this.deps.catalog.list(signal)
+    const account = this.accountFor(provider)
+    const models = await this.deps.catalog.list(signal, this.identityFor(account))
     const resolved = this.deps.options()
-    const found = models.find(candidate => candidate.id === model) ?? this.deps.catalog.get(model) ?? fallbackModel(model)
+    const found = models.find(candidate => candidate.id === model)
+      ?? (this.deps.catalog.get(model) as CoralModel | undefined)
+      ?? fallbackModel(model)
     const name = effectiveModelName(found, resolved.modelNames)
     const contextWindow = effectiveContextWindow(found, resolved.contextWindow, resolved.contextWindowOverrides)
     const maxTokens = effectiveMaxOutputTokens(found, resolved.maxOutputTokens)
@@ -228,19 +272,22 @@ export class CoralBricksAdapter extends LlmAdapter {
 
   override async *stream(options: GenerateOptions): AsyncGenerator<StreamChunk> {
     const signal = options.signal
+    const account = this.accountFor(options.provider)
     const resolved = this.deps.options()
-    const apiKey = await this.deps.resolveApiKey()
+    const apiKey = account.apiKey ?? await this.deps.resolveAccountKey(account)
     if (apiKey === undefined) {
       throw new LlmError(
-        `llm-coralbricks: no API key for provider route "${PROVIDER}"; store ${resolved.apiKeyEnv} through the`
-        + ' credentials service (the web settings page writes it), export CORAL_API_KEY in the launching'
-        + ' environment, or set config.apiKey. Create a key at https://www.coralbricks.ai/api-keys.',
+        `llm-coralbricks: no API key for provider route "${options.provider}" (account "${account.id}");`
+        + ` store ${account.apiKeyEnv} through the credentials service (the web settings page writes it),`
+        + ` export ${account.apiKeyEnv} in the launching environment, or set that account's config.apiKey.`
+        + ' Create a key at https://www.coralbricks.ai/api-keys.',
         'MISSING_CREDENTIAL',
       )
     }
-    const models = await this.deps.catalog.list(signal)
+    const identity = this.identityFor(account)
+    const models = await this.deps.catalog.list(signal, identity)
     const model = models.find(candidate => candidate.id === options.model)
-      ?? this.deps.catalog.get(options.model)
+      ?? (this.deps.catalog.get(options.model) as CoralModel | undefined)
       ?? fallbackModel(options.model)
     const attachments = this.deps.resolveAttachments?.()
     const readImage = attachments !== undefined && model.inputModalities.includes('image')
@@ -253,7 +300,7 @@ export class CoralBricksAdapter extends LlmAdapter {
       ...(readImage === undefined ? {} : { readImage }),
     })
 
-    const releaseLane = await this.acquireLane(resolved, signal)
+    const releaseLane = await this.acquireLane(account, signal)
     try {
     const timeoutController = new AbortController()
     const headerTimer = setTimeout(() => {
@@ -266,8 +313,9 @@ export class CoralBricksAdapter extends LlmAdapter {
       ? timeoutController.signal
       : AbortSignal.any([signal, timeoutController.signal])
     let response: Response
+    const apiBase = account.apiBaseOverride ?? resolved.apiBase
     try {
-      response = await this.fetchImpl(`${resolved.apiBase}/chat/completions`, {
+      response = await this.fetchImpl(`${apiBase}/chat/completions`, {
         method: 'POST',
         headers: {
           ...attributionHeaders(),
@@ -307,26 +355,34 @@ export class CoralBricksAdapter extends LlmAdapter {
     }
   }
 
-  /** Fetch the calling key's remaining prepaid balance. */
-  async getQuota(apiKey?: string): Promise<CoralQuota> {
+  /**
+   * Fetch one account's remaining prepaid balance. The key comes from the
+   * account's own config unless the caller supplies one explicitly.
+   */
+  async getQuota(accountId = DEFAULT_ACCOUNT_ID, apiKey?: string): Promise<CoralQuota> {
     const resolved = this.deps.options()
-    const key = apiKey ?? await this.deps.resolveApiKey()
+    const account = this.accountFor(accountId === DEFAULT_ACCOUNT_ID ? DEFAULT_ROUTE : `${PROVIDER}-${accountId}`)
+    const key = apiKey ?? account.apiKey ?? await this.deps.resolveAccountKey(account)
     if (key === undefined) {
       throw new LlmError(
-        `llm-coralbricks: no API key for provider route "${PROVIDER}"; store ${resolved.apiKeyEnv} or export CORAL_API_KEY.`,
+        `llm-coralbricks: no API key for provider route "${account.route}" (account "${account.id}");`
+        + ` store ${account.apiKeyEnv} or export it.`,
         'MISSING_CREDENTIAL',
       )
     }
-    return fetchQuota(resolved.apiBase, key, { fetch: this.fetchImpl })
+    const apiBase = account.apiBaseOverride ?? resolved.apiBase
+    return fetchQuota(apiBase, key, { fetch: this.fetchImpl })
   }
 
-  /** One live connectivity probe of the configured gateway. */
-  async probe(): Promise<{ ok: boolean; status?: number; error?: string }> {
+  /** One live connectivity probe of one account's configured gateway. */
+  async probe(accountId = DEFAULT_ACCOUNT_ID): Promise<{ ok: boolean; status?: number; error?: string }> {
     const resolved = this.deps.options()
-    const key = await this.deps.resolveApiKey()
+    const account = this.accountFor(accountId === DEFAULT_ACCOUNT_ID ? DEFAULT_ROUTE : `${PROVIDER}-${accountId}`)
+    const key = account.apiKey ?? await this.deps.resolveAccountKey(account)
     if (key === undefined) return { ok: false, error: 'missing API key' }
+    const apiBase = account.apiBaseOverride ?? resolved.apiBase
     try {
-      const response = await this.fetchImpl(`${resolved.apiBase}/models`, {
+      const response = await this.fetchImpl(`${apiBase}/models`, {
         method: 'GET',
         headers: {
           ...attributionHeaders(),

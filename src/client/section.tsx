@@ -10,6 +10,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type { CoralSettingsKey } from './locales.ts'
 import type { PageState } from './settings.ts'
+import type { AccountsState } from './accounts.ts'
 
 /** Props composed by the slot registration: locale seat and injected face. */
 export interface CoralSettingsProps {
@@ -32,6 +33,20 @@ export interface CoralSettingsProps {
   probe(): void
   setApiKey(value: string): Promise<{ ok: boolean; message?: string }>
   clearApiKey(): Promise<{ ok: boolean; message?: string }>
+  useCoralAccounts<T>(selector: (state: AccountsState) => T): T
+  editAccount(id: string, field: 'label' | 'apiKeyEnv' | 'maxConcurrency', text: string): void
+  editAccountMode(id: string, mode: 'api' | 'subscription'): void
+  saveAccount(id: string): void
+  discardAccounts(): void
+  removeAccount(id: string): void
+  addAccountOpen(open: boolean): void
+  editAdd(field: 'id' | 'label', text: string): void
+  editAddMode(mode: 'api' | 'subscription'): void
+  addAccount(): void
+  refreshAccountQuota(id: string): void
+  probeAccount(id: string): void
+  setAccountKey(id: string, value: string): Promise<{ ok: boolean; message?: string }>
+  clearAccountKey(id: string): Promise<{ ok: boolean; message?: string }>
 }
 
 type Notice = { tone: 'error' | 'success' | 'warn'; text: string }
@@ -52,6 +67,322 @@ function money(amount: number, currency: string): string {
 function invalidText(t: Translate<CoralSettingsKey>, reason: 'format' | 'tooSmall' | 'tooLarge' | undefined): string | undefined {
   if (reason === undefined) return undefined
   return t(reason)
+}
+
+/** The extra-accounts manager block. */
+function AccountsBlock(props: CoralSettingsProps): ReactNode {
+  const { t } = props
+  const accounts = props.useCoralAccounts(s => s)
+  const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({})
+  const [keyNotices, setKeyNotices] = useState<Record<string, Notice | undefined>>({})
+  const [keyBusy, setKeyBusy] = useState<Record<string, boolean>>({})
+  const [removeConfirm, setRemoveConfirm] = useState<string | undefined>(undefined)
+
+  const anyDirty = accounts.accounts.some(row => row.labelDirty || row.modeDirty || row.keyEnvDirty || row.concurrencyDirty)
+
+  const saveKey = async (id: string): Promise<void> => {
+    setKeyBusy(state => ({ ...state, [id]: true }))
+    setKeyNotices(state => ({ ...state, [id]: undefined }))
+    const result = await props.setAccountKey(id, keyDrafts[id] ?? '')
+    setKeyBusy(state => ({ ...state, [id]: false }))
+    if (result.ok) {
+      setKeyDrafts(state => ({ ...state, [id]: '' }))
+      setKeyNotices(state => ({ ...state, [id]: { tone: 'success', text: t('apiKeySaved') } }))
+    } else if (result.message === 'format') {
+      setKeyNotices(state => ({ ...state, [id]: { tone: 'error', text: t('apiKeyFormat') } }))
+    } else {
+      setKeyNotices(state => ({ ...state, [id]: { tone: 'error', text: t('saveFailed', { message: result.message ?? '' }) } }))
+    }
+  }
+
+  const clearKey = async (id: string): Promise<void> => {
+    setKeyBusy(state => ({ ...state, [id]: true }))
+    setKeyNotices(state => ({ ...state, [id]: undefined }))
+    const result = await props.clearAccountKey(id)
+    setKeyBusy(state => ({ ...state, [id]: false }))
+    setKeyNotices(state => ({ ...state, [id]: result.ok
+      ? { tone: 'success', text: t('apiKeyCleared') }
+      : { tone: 'error', text: t('saveFailed', { message: result.message ?? '' }) } }))
+  }
+
+  return (
+    <section className="cb-card" aria-label={t('accountsSection')}>
+      <h3 className="cb-cardTitle">{t('accountsSection')}</h3>
+      <p className="cb-hint">{t('accountsHint')}</p>
+      {accounts.accounts.map(row => {
+        const keyKnown = row.keyConfigured !== undefined
+        const keyConfigured = row.keyConfigured === true
+        const keyDot = !keyKnown ? 'cb-dot cb-dotUnknown' : keyConfigured ? 'cb-dot cb-dotOk' : 'cb-dot cb-dotMissing'
+        const keyLabel = !keyKnown ? t('accountKeyUnknown') : keyConfigured ? t('apiKeyConfigured') : t('apiKeyMissing')
+        const dirty = row.labelDirty || row.modeDirty || row.keyEnvDirty || row.concurrencyDirty
+        const concurrencyInvalid = row.concurrencyDraft.trim() !== '' && Number.isNaN(Number(row.concurrencyDraft.trim()))
+        const error = accounts.saveError?.id === row.id ? accounts.saveError : undefined
+        return (
+          <div className="cb-accountRow" key={row.id} data-cb-account={row.id}>
+            <div className="cb-row cb-rowBetween">
+              <span className="cb-mono cb-modelId" title={row.route}>{row.route}</span>
+              <span className="cb-row">
+                <span className={keyDot} aria-hidden="true" />
+                <span className="cb-hint">{keyLabel}</span>
+              </span>
+            </div>
+            <div className="cb-row" role="group" aria-label={`${t('modeSection')} · ${row.route}`}>
+              <button
+                type="button"
+                className={row.mode === 'api' ? 'cb-button cb-buttonPrimary' : 'cb-button'}
+                aria-pressed={row.mode === 'api'}
+                disabled={!accounts.writable}
+                onClick={() => props.editAccountMode(row.id, 'api')}
+              >
+                {t('modeApi')}
+              </button>
+              <button
+                type="button"
+                className={row.mode === 'subscription' ? 'cb-button cb-buttonPrimary' : 'cb-button'}
+                aria-pressed={row.mode === 'subscription'}
+                disabled={!accounts.writable}
+                onClick={() => props.editAccountMode(row.id, 'subscription')}
+              >
+                {t('modeSubscription')}
+              </button>
+            </div>
+            <div className="cb-field">
+              <label className="cb-label" htmlFor={`cb-account-label-${row.id}`}>{t('accountLabel')}</label>
+              <input
+                id={`cb-account-label-${row.id}`}
+                className="cb-input"
+                type="text"
+                placeholder={row.mode === 'subscription' ? t('modeSubscription') : t('modeApi')}
+                value={row.labelDraft}
+                disabled={!accounts.writable}
+                onChange={event => props.editAccount(row.id, 'label', event.target.value)}
+              />
+              <p className="cb-hint">{t('accountLabelHint')}</p>
+            </div>
+            <div className="cb-field">
+              <label className="cb-label" htmlFor={`cb-account-env-${row.id}`}>{t('accountKeyEnv')}</label>
+              <input
+                id={`cb-account-env-${row.id}`}
+                className="cb-input cb-mono"
+                type="text"
+                placeholder={`CORAL_${row.id.toUpperCase()}_API_KEY`}
+                value={row.keyEnvDraft}
+                disabled={!accounts.writable}
+                onChange={event => props.editAccount(row.id, 'apiKeyEnv', event.target.value)}
+              />
+              <p className="cb-hint">{t('accountKeyEnvHint')}</p>
+            </div>
+            <div className="cb-row">
+              <input
+                className="cb-input cb-grow"
+                type="password"
+                autoComplete="new-password"
+                aria-label={`${t('apiKeyLabel')} · ${row.route}`}
+                placeholder={t('apiKeyPlaceholder')}
+                value={keyDrafts[row.id] ?? ''}
+                disabled={!accounts.writable}
+                onChange={event => setKeyDrafts(state => ({ ...state, [row.id]: event.target.value }))}
+                onKeyDown={event => { if (event.key === 'Enter' && (keyDrafts[row.id] ?? '').trim() !== '') void saveKey(row.id) }}
+              />
+              <button
+                type="button"
+                className="cb-button cb-buttonPrimary"
+                disabled={!accounts.writable || keyBusy[row.id] === true || (keyDrafts[row.id] ?? '').trim() === ''}
+                onClick={() => { void saveKey(row.id) }}
+              >
+                {t('apiKeySave')}
+              </button>
+              {keyConfigured
+                ? (
+                  <button
+                    type="button"
+                    className="cb-button cb-buttonDanger"
+                    disabled={!accounts.writable || keyBusy[row.id] === true}
+                    onClick={() => { void clearKey(row.id) }}
+                  >
+                    {t('apiKeyClear')}
+                  </button>
+                )
+                : null}
+            </div>
+            {keyNotices[row.id] !== undefined
+              ? <p className={keyNotices[row.id]!.tone === 'error' ? 'cb-error' : 'cb-success'}>{keyNotices[row.id]!.text}</p>
+              : null}
+            <div className="cb-field">
+              <label className="cb-label" htmlFor={`cb-account-concurrency-${row.id}`}>{t('maxConcurrencyLabel')}</label>
+              <input
+                id={`cb-account-concurrency-${row.id}`}
+                className="cb-input"
+                type="text"
+                inputMode="numeric"
+                placeholder={row.mode === 'subscription' ? '1' : t('maxConcurrencyUnlimited')}
+                value={row.concurrencyDraft}
+                disabled={!accounts.writable}
+                aria-invalid={concurrencyInvalid ? 'true' : undefined}
+                onChange={event => props.editAccount(row.id, 'maxConcurrency', event.target.value)}
+              />
+              {concurrencyInvalid
+                ? <p className="cb-error">{t('format')}</p>
+                : <p className="cb-hint">{t('maxConcurrencyHint')}</p>}
+            </div>
+            <div className="cb-row">
+              <button
+                type="button"
+                className="cb-button"
+                disabled={row.probe.status === 'checking'}
+                onClick={() => props.probeAccount(row.id)}
+              >
+                {row.probe.status === 'checking' ? t('probing') : t('probe')}
+              </button>
+              {row.mode === 'api'
+                ? (
+                  <button
+                    type="button"
+                    className="cb-button"
+                    disabled={row.quota.loading}
+                    onClick={() => props.refreshAccountQuota(row.id)}
+                  >
+                    {t('quotaRefresh')}
+                  </button>
+                )
+                : null}
+              <span className="cb-grow" />
+              <button
+                type="button"
+                className={removeConfirm === row.id ? 'cb-button cb-buttonDanger' : 'cb-button'}
+                disabled={!accounts.writable}
+                title={t('accountRemoveHint')}
+                onClick={() => {
+                  if (removeConfirm === row.id) {
+                    setRemoveConfirm(undefined)
+                    props.removeAccount(row.id)
+                  } else {
+                    setRemoveConfirm(row.id)
+                  }
+                }}
+              >
+                {removeConfirm === row.id ? t('accountRemove') : t('accountRemove')}
+              </button>
+            </div>
+            {row.mode === 'api' && row.quota.value !== undefined
+              ? <p className="cb-hint">{t('cardBalance', { balance: `${row.quota.value.currency} ${row.quota.value.balance.toFixed(2)}` })}</p>
+              : null}
+            {row.mode === 'api' && row.quota.error !== undefined
+              ? <p className="cb-error">{t('quotaUnavailable')}: {row.quota.error}</p>
+              : null}
+            {row.probe.status === 'ok'
+              ? <p className="cb-success">{t('probeOk')}</p>
+              : row.probe.status === 'failed'
+                ? <p className="cb-error">{t('probeFailed')}: {row.probe.message ?? ''}</p>
+                : null}
+            {dirty
+              ? (
+                <div className="cb-row cb-rowBetween">
+                  <button
+                    type="button"
+                    className="cb-button cb-buttonPrimary"
+                    disabled={!accounts.writable || accounts.savingId === row.id || concurrencyInvalid}
+                    onClick={() => props.saveAccount(row.id)}
+                  >
+                    {accounts.savingId === row.id ? t('saving') : t('save')}
+                  </button>
+                </div>
+              )
+              : null}
+            {error !== undefined
+              ? <p className={error.message === 'conflict' ? 'cb-warn' : 'cb-error'}>{error.message === 'conflict' ? t('conflict') : t('saveFailed', { message: error.message })}</p>
+              : null}
+          </div>
+        )
+      })}
+      {accounts.add.open
+        ? (
+          <div className="cb-accountRow">
+            <div className="cb-field">
+              <label className="cb-label" htmlFor="cb-account-add-id">{t('accountsAddId')}</label>
+              <input
+                id="cb-account-add-id"
+                className="cb-input cb-mono"
+                type="text"
+                value={accounts.add.id}
+                disabled={!accounts.writable}
+                aria-invalid={accounts.add.invalidId || accounts.add.duplicate ? 'true' : undefined}
+                onChange={event => props.editAdd('id', event.target.value)}
+              />
+              <p className="cb-hint">{t('accountsAddIdHint')}</p>
+              {accounts.add.invalidId ? <p className="cb-error">{t('accountsAddInvalid')}</p> : null}
+              {accounts.add.duplicate ? <p className="cb-error">{t('accountsAddDuplicate')}</p> : null}
+            </div>
+            <div className="cb-field">
+              <label className="cb-label" htmlFor="cb-account-add-label">{t('accountsAddLabel')}</label>
+              <input
+                id="cb-account-add-label"
+                className="cb-input"
+                type="text"
+                value={accounts.add.label}
+                disabled={!accounts.writable}
+                onChange={event => props.editAdd('label', event.target.value)}
+              />
+            </div>
+            <div className="cb-row" role="group" aria-label={t('modeSection')}>
+              <button
+                type="button"
+                className={accounts.add.mode === 'api' ? 'cb-button cb-buttonPrimary' : 'cb-button'}
+                aria-pressed={accounts.add.mode === 'api'}
+                disabled={!accounts.writable}
+                onClick={() => props.editAddMode('api')}
+              >
+                {t('modeApi')}
+              </button>
+              <button
+                type="button"
+                className={accounts.add.mode === 'subscription' ? 'cb-button cb-buttonPrimary' : 'cb-button'}
+                aria-pressed={accounts.add.mode === 'subscription'}
+                disabled={!accounts.writable}
+                onClick={() => props.editAddMode('subscription')}
+              >
+                {t('modeSubscription')}
+              </button>
+            </div>
+            {accounts.addError !== undefined ? <p className="cb-error">{accounts.addError}</p> : null}
+            <div className="cb-row">
+              <button
+                type="button"
+                className="cb-button cb-buttonPrimary"
+                disabled={!accounts.writable || accounts.add.id.trim() === '' || accounts.add.invalidId || accounts.add.duplicate}
+                onClick={() => props.addAccount()}
+              >
+                {t('accountsAdd')}
+              </button>
+              <button type="button" className="cb-button" onClick={() => props.addAccountOpen(false)}>
+                {t('discard')}
+              </button>
+            </div>
+          </div>
+        )
+        : (
+          <div className="cb-row">
+            <button
+              type="button"
+              className="cb-button"
+              disabled={!accounts.writable}
+              onClick={() => props.addAccountOpen(true)}
+            >
+              {t('accountsAddOpen')}
+            </button>
+            {anyDirty
+              ? (
+                <button type="button" className="cb-button" onClick={() => props.discardAccounts()}>
+                  {t('accountsDiscard')}
+                </button>
+              )
+              : null}
+            <span className="cb-grow" />
+            {accounts.savedCount > 0 ? <p className="cb-success">{t('accountsSaved')}</p> : null}
+          </div>
+        )}
+    </section>
+  )
 }
 
 /** The Coral Bricks settings page. */
@@ -435,6 +766,8 @@ export function CoralSettingsPage(props: CoralSettingsProps): ReactNode {
           </span>
         </label>
       </section>
+
+      <AccountsBlock {...props} />
 
       <footer className="cb-footer">
         <button

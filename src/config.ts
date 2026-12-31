@@ -33,6 +33,7 @@ import {
   MAX_CONCURRENCY_LIMIT,
   type CoralMode,
 } from './limits.ts'
+import type { AccountConfig } from './accounts.ts'
 
 export {
   DEFAULT_API_KEY_ENV,
@@ -117,7 +118,30 @@ export interface Config {
    * second lane). Bounds 1 – 64.
    */
   maxConcurrency?: number
+  /**
+   * Display label of the default account (the plan name, e.g. `Personal
+   * Unlimited`). Unset keeps the mode-based name (`Coral Bricks (API)`).
+   */
+  label?: string
+  /**
+   * Extra accounts keyed by a short slug. Each becomes its own provider route
+   * (`coralbricks-<id>`) with its own key, plan label, billing mode and model
+   * subset, so e.g. a Personal Unlimited account and a Coding Agent Plan
+   * account stay separately selectable and separately billed. The top-level
+   * flat fields keep configuring the default `coralbricks` route.
+   */
+  accounts?: Record<string, AccountConfig>
 }
+
+/** One extra account's editable schema (rendered by the Models page editor at `accounts.<id>`). */
+const AccountSchema = z.object({
+  label: z.string(),
+  apiKey: z.string().role('secret'),
+  apiKeyEnv: z.string().role('credential-ref'),
+  apiBase: z.string(),
+  mode: z.union(['api', 'subscription']),
+  maxConcurrency: z.number().min(1).max(MAX_CONCURRENCY_LIMIT).step(1),
+})
 
 export const Config: z<Config> = z.object(markVolatileFields({
   apiKeyEnv: z.string().role('credential-ref').default(DEFAULT_API_KEY_ENV),
@@ -139,6 +163,12 @@ export const Config: z<Config> = z.object(markVolatileFields({
   lang: z.string().pattern(/^(zh|en)$/),
   mode: z.union(['api', 'subscription']).default('api'),
   maxConcurrency: z.number().min(1).max(MAX_CONCURRENCY_LIMIT).step(1),
+  label: z.string(),
+  // The whole accounts node is ONE volatile node: the loader resolves it into
+  // a single live reference (nested fields stay plain), every nested form
+  // write sits beneath the mark, and the Models page editor renders each
+  // account's fields at `accounts.<id>`.
+  accounts: z.dict(AccountSchema),
 }, ['apiKey']))
 
 /** One resolution's complete request facts: connection plus credential reference. */
@@ -160,6 +190,10 @@ export interface ResolvedOptions {
   lang?: 'zh' | 'en'
   mode: CoralMode
   maxConcurrency?: number
+  /** Display label of the default account. */
+  label?: string
+  /** Raw extra-account dict; entries are sanitized by `resolveAccounts`. */
+  accounts?: Record<string, unknown>
 }
 
 /**
@@ -254,5 +288,9 @@ export function resolveOptions(config: Config): ResolvedOptions {
     ...(config.lang === 'zh' || config.lang === 'en' ? { lang: config.lang } : {}),
     mode: isCoralMode(config.mode) ? config.mode : DEFAULT_MODE,
     ...(isValidConcurrency(config.maxConcurrency) ? { maxConcurrency: config.maxConcurrency } : {}),
+    ...(typeof config.label === 'string' && config.label.trim() !== '' ? { label: config.label.trim() } : {}),
+    ...(typeof config.accounts === 'object' && config.accounts !== null && !Array.isArray(config.accounts)
+      ? { accounts: config.accounts as Record<string, unknown> }
+      : {}),
   }
 }

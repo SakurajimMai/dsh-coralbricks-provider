@@ -12,7 +12,7 @@
  * @module dsh-coralbricks-provider/wire
  */
 
-import type { InvocationDescriptor, TypertRemoteContribution, TypertSchema } from '@deepseek-ai/dsh-typert-protocol'
+import type { InvocationDescriptor, InvocationParameterDescriptor, TypertRemoteContribution, TypertSchema } from '@deepseek-ai/dsh-typert-protocol'
 
 /** npm package identity every contribution and descriptor claims. */
 export const REMOTE_PACKAGE = 'dsh-coralbricks-provider'
@@ -55,6 +55,30 @@ export interface CoralProbeWire {
   ok: boolean
   status?: number
   error?: string
+}
+
+/** Strict result codec for the optional `account` wire parameter. */
+export const accountSchema: TypertSchema<string | undefined> = {
+  parse(value: unknown): string | undefined {
+    if (value === undefined || value === null) return undefined
+    if (typeof value !== 'string') throw new TypeError('coralbricks account must be a string')
+    const trimmed = value.trim()
+    return trimmed === '' ? undefined : trimmed
+  },
+}
+
+/** The optional account selector shared by the per-account endpoints. */
+const ACCOUNT_PARAMETER: InvocationParameterDescriptor = {
+  name: 'account',
+  description: 'Account id; omit for the default account.',
+  wire: 'account',
+  source: 'json',
+  codec: {
+    mode: 'strict',
+    typeSymbol: `${REMOTE_PACKAGE}#AccountId`,
+    create: () => accountSchema,
+  },
+  acceptsUndefined: true,
 }
 
 /** Canonical `<namespace>/<method>` endpoint of the model-catalog Remote. */
@@ -159,6 +183,7 @@ function makeDescriptor<Output>(
   method: string,
   typeSymbol: string,
   schema: TypertSchema<Output>,
+  parameters: readonly InvocationParameterDescriptor[] = [],
 ): InvocationDescriptor {
   return {
     id: `${REMOTE_PACKAGE}#${endpoint}`,
@@ -166,7 +191,7 @@ function makeDescriptor<Output>(
     namespace: REMOTE_NAMESPACE,
     method,
     invocation: { kind: 'direct' },
-    parameters: [],
+    parameters: [...parameters],
     result: {
       mode: 'strict',
       typeSymbol,
@@ -175,17 +200,17 @@ function makeDescriptor<Output>(
   }
 }
 
-/** Model-catalog invocation descriptor. */
+/** Model-catalog invocation descriptor (optional account selector). */
 export const MODELS_DESCRIPTOR = makeDescriptor(
-  MODELS_ENDPOINT, 'models', `${REMOTE_PACKAGE}#CoralCatalog`, modelsSchema,
+  MODELS_ENDPOINT, 'models', `${REMOTE_PACKAGE}#CoralCatalog`, modelsSchema, [ACCOUNT_PARAMETER],
 )
-/** Quota invocation descriptor. */
+/** Quota invocation descriptor (optional account selector). */
 export const QUOTA_DESCRIPTOR = makeDescriptor(
-  QUOTA_ENDPOINT, 'quota', `${REMOTE_PACKAGE}#CoralQuotaWire`, quotaSchema,
+  QUOTA_ENDPOINT, 'quota', `${REMOTE_PACKAGE}#CoralQuotaWire`, quotaSchema, [ACCOUNT_PARAMETER],
 )
-/** Probe invocation descriptor. */
+/** Probe invocation descriptor (optional account selector). */
 export const PROBE_DESCRIPTOR = makeDescriptor(
-  PROBE_ENDPOINT, 'probe', `${REMOTE_PACKAGE}#CoralProbeWire`, probeSchema,
+  PROBE_ENDPOINT, 'probe', `${REMOTE_PACKAGE}#CoralProbeWire`, probeSchema, [ACCOUNT_PARAMETER],
 )
 
 /** Client-face contribution mounted on `ctx.remote`. */

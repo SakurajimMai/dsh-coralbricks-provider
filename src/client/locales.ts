@@ -97,6 +97,26 @@ export type CoralSettingsKey =
   | 'cardMissing'
   | 'cardBalance'
   | 'cardOpenSettings'
+  | 'accountsSection'
+  | 'accountsHint'
+  | 'accountRoute'
+  | 'accountLabel'
+  | 'accountLabelHint'
+  | 'accountKeyEnv'
+  | 'accountKeyEnvHint'
+  | 'accountRemove'
+  | 'accountRemoveHint'
+  | 'accountsAdd'
+  | 'accountsAddOpen'
+  | 'accountsAddId'
+  | 'accountsAddIdHint'
+  | 'accountsAddLabel'
+  | 'accountsAddInvalid'
+  | 'accountsAddDuplicate'
+  | 'accountsDiscard'
+  | 'accountsSaved'
+  | 'accountSaved'
+  | 'accountKeyUnknown'
 
 /** Chinese dictionary. */
 export const zh: Record<CoralSettingsKey, string> = {
@@ -182,6 +202,26 @@ export const zh: Record<CoralSettingsKey, string> = {
   cardMissing: 'API Key 未配置',
   cardBalance: '余额：{balance}',
   cardOpenSettings: '打开 Coral Bricks 设置',
+  accountsSection: '其他账号',
+  accountsHint: '每个账号一条独立的模型路由（coralbricks-<id>），拥有自己的 Key、计费模式与可用模型；默认账号由上方表单管理。',
+  accountRoute: '路由',
+  accountLabel: '计划标注',
+  accountLabelHint: '显示在选择器里的计划名称，例如 Personal Unlimited、Coding Agent Plan。留空使用计费模式名。',
+  accountKeyEnv: '凭据引用（环境变量名）',
+  accountKeyEnvHint: '该账号 API Key 的环境变量名；Key 本身通过凭据存储写入，不会明文保存。',
+  accountRemove: '移除账号',
+  accountRemoveHint: '移除该账号的配置（不影响已存储的凭据）。',
+  accountsAdd: '添加账号',
+  accountsAddOpen: '添加账号…',
+  accountsAddId: '账号 ID',
+  accountsAddIdHint: '短标识（字母、数字、- 或 _），将用于路由名 coralbricks-<id>。',
+  accountsAddLabel: '计划标注（可选）',
+  accountsAddInvalid: '账号 ID 格式无效',
+  accountsAddDuplicate: '账号 ID 已存在',
+  accountsDiscard: '放弃账号修改',
+  accountsSaved: '账号已保存。',
+  accountSaved: '已保存。',
+  accountKeyUnknown: '凭据状态未知',
 }
 
 /** English dictionary. */
@@ -268,4 +308,24 @@ export const en: Record<CoralSettingsKey, string> = {
   cardMissing: 'API key not configured',
   cardBalance: 'Balance: {balance}',
   cardOpenSettings: 'Open Coral Bricks settings',
+  accountsSection: 'Other accounts',
+  accountsHint: 'Each account becomes its own model route (coralbricks-<id>) with its own key, billing mode and enabled models; the default account is managed by the form above.',
+  accountRoute: 'Route',
+  accountLabel: 'Plan label',
+  accountLabelHint: 'Plan name shown in pickers, e.g. Personal Unlimited or Coding Agent Plan. Blank uses the billing-mode name.',
+  accountKeyEnv: 'Credential reference (environment variable)',
+  accountKeyEnvHint: 'Environment variable holding this account\'s API key; the key itself is written through the credential store and never stored in plain text.',
+  accountRemove: 'Remove account',
+  accountRemoveHint: 'Removes this account\'s configuration (stored credentials are kept).',
+  accountsAdd: 'Add account',
+  accountsAddOpen: 'Add account…',
+  accountsAddId: 'Account id',
+  accountsAddIdHint: 'Short slug (letters, digits, - or _); the route becomes coralbricks-<id>.',
+  accountsAddLabel: 'Plan label (optional)',
+  accountsAddInvalid: 'Invalid account id',
+  accountsAddDuplicate: 'Account id already exists',
+  accountsDiscard: 'Discard account edits',
+  accountsSaved: 'Accounts saved.',
+  accountSaved: 'Saved.',
+  accountKeyUnknown: 'Credential state unknown',
 }

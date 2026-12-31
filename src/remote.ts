@@ -4,16 +4,19 @@
  *
  * The settings page needs facts the browser cannot fetch for itself — it never
  * holds the API key — so this module exposes them through the Typert Gateway.
- * The whole wiring rides an optional `ctx.inject(['typert'], ...)` fiber: a
- * profile without the web stack simply never activates it.
+ * Every endpoint takes an optional account selector, so a multi-account setup
+ * can read each account's catalog, balance and connectivity. The whole wiring
+ * rides an optional `ctx.inject(['typert'], ...)` fiber: a profile without the
+ * web stack simply never activates it.
  *
  * @module dsh-coralbricks-provider/remote
  */
 
 import type { Context } from '@deepseek-ai/cordis'
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import type { ModelCatalog } from './catalog.ts'
+import type { CatalogIdentity, ModelCatalog } from './catalog.ts'
 import type { ResolvedOptions } from './config.ts'
+import type { CoralAccount } from './accounts.ts'
 import { effectiveModelName, modelIsVisible } from './models.ts'
 import type { CoralQuota } from './quota.ts'
 import {
@@ -29,10 +32,15 @@ import {
 
 /** Everything the Remote service needs beyond its Cordis context. */
 export interface CoralRemoteDeps {
+  /** Resolve one account by id; `undefined` selects the default account. */
+  accountFor: (accountId: string | undefined) => CoralAccount | undefined
+  /** The shared catalog source. */
   catalog: ModelCatalog
   options: () => ResolvedOptions
-  quota: () => Promise<CoralQuota>
-  probe: () => Promise<CoralProbeWire>
+  /** One account's remaining prepaid balance. */
+  quotaFor: (account: CoralAccount) => Promise<CoralQuota>
+  /** One live connectivity probe of one account's gateway. */
+  probeFor: (account: CoralAccount) => Promise<CoralProbeWire>
 }
 
 interface TypertContributionRegistry {
@@ -54,10 +62,26 @@ export class CoralBricksRemoteService extends TypertRemoteService {
     this.deps = deps
   }
 
-  /** The full catalog for the settings page's model editors. */
-  async models(): Promise<CoralCatalog> {
-    const models = await this.deps.catalog.list()
+  private requireAccount(accountId: string | undefined): CoralAccount {
+    const account = this.deps.accountFor(accountId)
+    if (account === undefined) {
+      throw new Error(`unknown CoralBricks account ${JSON.stringify(accountId ?? '')}`)
+    }
+    return account
+  }
+
+  private identityFor(account: CoralAccount): CatalogIdentity {
+    return {
+      ...(account.apiBaseOverride === undefined ? {} : { apiBase: account.apiBaseOverride }),
+      ...(account.apiKey === undefined ? {} : { apiKey: account.apiKey }),
+    }
+  }
+
+  /** One account's full catalog for the settings page's model editors. */
+  async models(accountId?: string): Promise<CoralCatalog> {
+    const account = this.requireAccount(accountId)
     const options = this.deps.options()
+    const models = await this.deps.catalog.list(undefined, this.identityFor(account))
     return {
       models: models.map(model => ({
         id: model.id,
@@ -73,12 +97,13 @@ export class CoralBricksRemoteService extends TypertRemoteService {
     }
   }
 
-  /** The calling key's remaining prepaid balance (API mode only). */
-  async quota(): Promise<CoralQuotaWire> {
-    if (this.deps.options().mode === 'subscription') {
+  /** One account's remaining prepaid balance (API-mode accounts only). */
+  async quota(accountId?: string): Promise<CoralQuotaWire> {
+    const account = this.requireAccount(accountId)
+    if (account.mode === 'subscription') {
       throw new Error('CoralBricks subscription mode has no prepaid balance')
     }
-    const quota = await this.deps.quota()
+    const quota = await this.deps.quotaFor(account)
     return {
       currency: quota.currency,
       balance: quota.balance,
@@ -88,9 +113,9 @@ export class CoralBricksRemoteService extends TypertRemoteService {
     }
   }
 
-  /** One live connectivity probe of the configured gateway. */
-  async probe(): Promise<CoralProbeWire> {
-    return this.deps.probe()
+  /** One live connectivity probe of one account's configured gateway. */
+  async probe(accountId?: string): Promise<CoralProbeWire> {
+    return this.deps.probeFor(this.requireAccount(accountId))
   }
 }
 

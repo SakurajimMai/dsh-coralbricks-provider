@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- Multi-account support: the new `accounts` dict gives every CoralBricks account its own provider route (`coralbricks-<id>`) with its own key, billing mode and key-scoped model catalog, so plan groups like "Personal Unlimited" and "Coding Agent Plan" stay separately selectable and separately billed. The top-level flat fields keep configuring the default `coralbricks` route, and existing single-key compositions work unchanged.
+- Accounts apply live from settings writes (`loader/volatile-update` re-registers adapter routes and Models-page directory entries); the `/coralbricks` command summarizes every account, and the `coralbricks/models`, `coralbricks/quota` and `coralbricks/probe` remotes take an optional account selector.
+- Settings page gains an Other accounts manager (add, remove, plan label, per-account key through the credential store, concurrency, balance and probe); the Models page renders one card per account, and removing a row unsets exactly that account.
+- Verified end-to-end on DSH 0.3.0-rc.2 and 0.4.0-rc.2 fresh profiles with a three-account composition.
+
 ## 0.4.2
 
 - Verified against DSH `0.4.0-rc.2` and `0.4.1-alpha.1`, whose web profile adds the coding-agent plan mode (`/plan`, `exit_plan_mode`): plan mode is framework-level (system-prompt section, command, and tool) and needs no adapter surface, so the provider works unchanged; compatibility metadata now lists both releases.

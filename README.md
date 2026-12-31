@@ -32,6 +32,7 @@ Repository: https://github.com/SakurajimMai/dsh-coralbricks-provider
 | Config file | `$DSH_HOME/settings.yaml` → `llm-coralbricks:` |
 | API key env | `CORAL_API_KEY` |
 | Status command | `/coralbricks` |
+| Multiple accounts | `accounts` dict / the settings page's Other accounts, one route per plan (Coding Agent Plan, Personal Unlimited, …) |
 | Plan mode | DSH 0.4.0-rc.2+ coding-agent plan mode (`/plan`) works as-is, no extra setup |
 
 ### Get an API key
@@ -83,6 +84,29 @@ llm-coralbricks:
 ```
 
 `apiBase` is trimmed of trailing slashes; a bare host (`https://inference.coralbricks.ai`) gets `/v1` appended. URLs with a username or password are rejected — use the credential store.
+
+### Multiple accounts (Coding Agent Plan / Personal Unlimited, etc.)
+
+The `accounts` dict gives every account its own provider route (`coralbricks-<id>`) with its own key, billing mode and the model subset that key enables — grouped separately in pickers by plan:
+
+```yaml
+llm-coralbricks:
+  mode: subscription
+  label: Personal Unlimited        # default account (route coralbricks) plan label
+  accounts:
+    coding:                        # route coralbricks-coding
+      label: Coding Agent Plan
+      mode: subscription
+      apiKeyEnv: CORAL_CODING      # defaults to CORAL_API_KEY_<ID uppercased>
+    billing:                       # route coralbricks-billing
+      label: Pay As You Go
+      mode: api
+      apiKeyEnv: CORAL_BILLING
+```
+
+- Each key's models follow that key's `/v1/models` answer; API-mode balances are queried per account.
+- Adding or removing an account applies live, no restart. Manage accounts in Settings → Coral Bricks → Other accounts (add, remove, plan label, key, concurrency); the Models page shows one card per account and removing a row removes that account.
+- The top-level flat fields keep configuring the default account (route `coralbricks`); single-key compositions keep working unchanged.
 
 ### Key resolution order
 

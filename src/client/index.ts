@@ -22,6 +22,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import { createSettingsScope, type SettingsRemoteNamespace, type SettingsScopeContext } from './settings-scope.ts'
 import { CoralSettingsController, CORAL_NS, type PageState } from './settings.ts'
+import { CoralAccountsController, type AccountsState } from './accounts.ts'
 import type { CredentialsApi } from './settings-contract.ts'
 import { mountCoralRemote } from './remote.ts'
 import { CoralSettingsPage } from './section.tsx'
@@ -93,6 +94,7 @@ function applyClientSurfaces(ctx: Context, credentials: CredentialsApi): void {
       controller?.refreshSettings()
       void controller?.refreshCredentials()
       void controller?.refreshCatalog()
+      accountsController?.refresh()
     },
     disconnected() {
       // Keep the last snapshot; the next connection re-reads it.
@@ -106,11 +108,21 @@ function applyClientSurfaces(ctx: Context, credentials: CredentialsApi): void {
   })
   ctx.effect(() => () => controller?.dispose(), 'dsh-coralbricks-provider: settings controller')
 
+  const accountsController = new CoralAccountsController(scope, {
+    credentials,
+    quota: accountId => remote.quota(accountId),
+    probe: accountId => remote.probe(accountId),
+  })
+  ctx.effect(() => () => accountsController.dispose(), 'dsh-coralbricks-provider: accounts controller')
+
+  const accountsStore = createSnapshotStore<AccountsState>(accountsController.getSnapshot())
+  accountsController.subscribe(() => accountsStore.set(accountsController.getSnapshot()))
+
   const store = createSnapshotStore<PageState>(controller.getSnapshot())
   controller.subscribe(() => store.set(controller.getSnapshot()))
 
   const injected = () => ({
-    hooks: { coralSettings: store },
+    hooks: { coralSettings: store, coralAccounts: accountsStore },
     edit: (field: 'apiBase' | 'contextWindow' | 'maxOutputTokens' | 'maxConcurrency', text: string) => controller?.edit(field, text),
     editMode: (mode: 'api' | 'subscription') => controller?.editMode(mode),
     editModelName: (id: string, text: string) => controller?.editModelName(id, text),
@@ -131,6 +143,23 @@ function applyClientSurfaces(ctx: Context, credentials: CredentialsApi): void {
     clearApiKey: async () => controller === undefined
       ? { ok: false, message: 'settings controller is not ready' }
       : controller.clearApiKey(),
+    useCoralAccounts: <T,>(selector: (state: AccountsState) => T): T => {
+      const snapshot = accountsController.getSnapshot()
+      return selector(snapshot)
+    },
+    editAccount: (id: string, field: 'label' | 'apiKeyEnv' | 'maxConcurrency', text: string) => accountsController.edit(id, field, text),
+    editAccountMode: (id: string, mode: 'api' | 'subscription') => accountsController.editMode(id, mode),
+    saveAccount: (id: string) => { void accountsController.save(id) },
+    discardAccounts: () => accountsController.discard(),
+    removeAccount: (id: string) => { void accountsController.remove(id) },
+    addAccountOpen: (open: boolean) => accountsController.openAdd(open),
+    editAdd: (field: 'id' | 'label', text: string) => accountsController.editAdd(field, text),
+    editAddMode: (mode: 'api' | 'subscription') => accountsController.editAddMode(mode),
+    addAccount: () => { void accountsController.add() },
+    refreshAccountQuota: (id: string) => { void accountsController.refreshQuota(id) },
+    probeAccount: (id: string) => { void accountsController.probe(id) },
+    setAccountKey: async (id: string, value: string) => accountsController.setAccountKey(id, value),
+    clearAccountKey: async (id: string) => accountsController.clearAccountKey(id),
   })
 
   ctx.slots.inject('settings.section', () => ctx.slots.register({
