@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Verified against DSH `0.4.0-rc.2` and `0.4.1-alpha.1`, whose web profile adds the coding-agent plan mode (`/plan`, `exit_plan_mode`): plan mode is framework-level (system-prompt section, command, and tool) and needs no adapter surface, so the provider works unchanged; compatibility metadata now lists both releases.
+
 ## 0.4.1
 
 - Relaxed `engines.dsh` to `>=0.3.0-rc.2` (and matching `dsh-*` peer ranges) so DSH only enforces a minimum version instead of rejecting newer DSH releases such as 0.4.x, 0.5.x or later.

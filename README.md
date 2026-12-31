@@ -32,6 +32,7 @@ Repository: https://github.com/SakurajimMai/dsh-coralbricks-provider
 | Config file | `$DSH_HOME/settings.yaml` → `llm-coralbricks:` |
 | API key env | `CORAL_API_KEY` |
 | Status command | `/coralbricks` |
+| Plan mode | DSH 0.4.0-rc.2+ coding-agent plan mode (`/plan`) works as-is, no extra setup |
 
 ### Get an API key
 

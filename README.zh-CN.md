@@ -32,6 +32,7 @@
 | 配置文件 | `$DSH_HOME/settings.yaml` → `llm-coralbricks:` |
 | API Key 环境变量 | `CORAL_API_KEY` |
 | 状态命令 | `/coralbricks` |
+| Plan 模式 | DSH 0.4.0-rc.2+ 的 `/plan` 编码代理计划模式可直接使用，无需额外配置 |
 
 ### 获取 API Key
 

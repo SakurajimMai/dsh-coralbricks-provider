@@ -1,6 +1,6 @@
 {
   "name": "dsh-coralbricks-provider",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "DeepSeek Harness LLM provider plugin for CoralBricks: API and Subscription billing modes, complete live model catalog, prepaid balance and a settings page for the OpenAI-compatible Coral inference API. Modeled after dsh-commandcode-provider.",
   "icon": "./icon.svg",
   "type": "module",
@@ -26,7 +26,9 @@
         "0.3.0-rc.2": "compatible",
         "0.3.0-rc.3": "compatible",
         "0.3.0-rc.4": "compatible",
-        "0.4.0-rc.1": "compatible"
+        "0.4.0-rc.1": "compatible",
+        "0.4.0-rc.2": "compatible",
+        "0.4.1-alpha.1": "compatible"
       },
       "dsh": ">=0.3.0-rc.2"
     },
